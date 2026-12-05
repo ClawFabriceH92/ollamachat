@@ -7,10 +7,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.trucdecomptable.ollamachat.AppContainer
 import com.trucdecomptable.ollamachat.data.ollama.OllamaChatMessage
+import com.trucdecomptable.ollamachat.data.phone.DecoupePhrases
 import com.trucdecomptable.ollamachat.data.phone.HermesClient
 import com.trucdecomptable.ollamachat.data.phone.PhoneSpeaker
 import com.trucdecomptable.ollamachat.data.phone.VoiceInput
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +28,10 @@ import java.io.File
  * Order of engines: the Hermes API server first (it is the agent, with its
  * memory and tools), then the configured Ollama server as a plain-model
  * fallback. Voice: Piper on the LAN, then the phone's own TTS.
+ *
+ * Hands-free keeps the call going: once the answer has been spoken, the
+ * microphone reopens on its own. The answer is synthesised sentence by
+ * sentence while the model is still generating, so sound starts early.
  */
 class PhoneViewModel(private val container: AppContainer) : ViewModel() {
 
@@ -41,6 +48,9 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
         val voice: String = "",
         val error: String? = null,
         val micAvailable: Boolean = true,
+        val handsFree: Boolean = true,
+        val model: String = "",
+        val models: List<String> = emptyList(),
     )
 
     private val settings = container.settings
@@ -57,6 +67,46 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
     /** Rolling conversation sent to the model (role to content). */
     private val history = mutableListOf<Pair<String, String>>()
     private var turnJob: Job? = null
+    private var speechJob: Job? = null
+
+    /** Spoken answers stay short: this is a call, not a report. */
+    private val vocalPrompt = (
+        "Tu parles à voix haute au téléphone. Réponds en français, en deux phrases " +
+            "maximum, sans liste, sans markdown, sans emoji, sans formule d'accueil."
+        )
+
+    init {
+        viewModelScope.launch {
+            settings.snapshot.collect { snap ->
+                _state.update { it.copy(handsFree = snap.phoneHandsFree, model = snap.phoneModel) }
+            }
+        }
+        refreshModels()
+    }
+
+    /** Installed models on the configured Ollama server, for the top picker. */
+    fun refreshModels() {
+        viewModelScope.launch {
+            val snap = settings.snapshot.first()
+            if (snap.baseUrl.isBlank()) return@launch
+            container.ollamaClient.listModels(snap.baseUrl)
+                .onSuccess { list ->
+                    _state.update { s -> s.copy(models = list.map { it.name }.sorted()) }
+                }
+        }
+    }
+
+    fun setModel(model: String) {
+        _state.update { it.copy(model = model) }
+        viewModelScope.launch { settings.setPhoneModel(model) }
+    }
+
+    fun toggleHandsFree() {
+        val next = !_state.value.handsFree
+        _state.update { it.copy(handsFree = next) }
+        viewModelScope.launch { settings.setPhoneHandsFree(next) }
+        if (!next) stopListening()
+    }
 
     fun onMic() {
         if (_state.value.thinking) return
@@ -66,6 +116,7 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
     fun startListening() {
         if (_state.value.listening) return
         speaker.stop()
+        speechJob?.cancel()
         _state.update { it.copy(listening = true, partial = "", error = null, speaking = false) }
         voiceInput.start(
             language = "fr-FR",
@@ -74,7 +125,11 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
                 _state.update { it.copy(partial = "") }
                 ask(text)
             },
-            onError = { message -> _state.update { it.copy(error = message) } },
+            onError = { message ->
+                // Une erreur de reconnaissance ne casse pas la boucle :
+                // l'utilisateur relance d'un appui sur le micro.
+                _state.update { it.copy(error = message, listening = false) }
+            },
             onEnd = { _state.update { it.copy(listening = false) } },
         )
     }
@@ -90,15 +145,22 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun stopSpeaking() {
+        speechJob?.cancel()
         speaker.stop()
         _state.update { it.copy(speaking = false) }
     }
 
     fun clear() {
         turnJob?.cancel()
+        speechJob?.cancel()
         speaker.stop()
         history.clear()
-        _state.value = UiState(micAvailable = _state.value.micAvailable)
+        _state.value = UiState(
+            micAvailable = _state.value.micAvailable,
+            handsFree = _state.value.handsFree,
+            model = _state.value.model,
+            models = _state.value.models,
+        )
     }
 
     fun dismissError() = _state.update { it.copy(error = null) }
@@ -107,6 +169,7 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
     fun ask(question: String) {
         val text = question.trim()
         if (text.isEmpty() || turnJob?.isActive == true) return
+        stopListening()
         _state.update {
             it.copy(
                 turns = it.turns + Turn(fromUser = true, text = text),
@@ -119,10 +182,34 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
         }
         history += "user" to text
         if (history.size > 24) history.subList(0, history.size - 24).clear()
-        val context = history.toList()
+        val context = listOf("system" to vocalPrompt) + history.toList()
 
         turnJob = viewModelScope.launch {
             val snap = settings.snapshot.first()
+
+            // Synthèse en flux : chaque phrase part dès qu'elle est complète.
+            val queue = Channel<String>(Channel.UNLIMITED)
+            var slot = 0
+            speechJob = launch {
+                var usedVoice = ""
+                for (phrase in queue) {
+                    if (!snap.phoneAutoSpeak) continue
+                    _state.update { s -> s.copy(speaking = true) }
+                    val used = speaker.say(phrase, snap.phonePiperUrl, snap.phonePiperVoice, slot++)
+                    if (used != "aucun") usedVoice = used
+                }
+                _state.update { s -> s.copy(speaking = false, voice = usedVoice) }
+            }
+
+            var buffer = ""
+            val emit: (String) -> Unit = { delta ->
+                buffer += delta
+                _state.update { s -> s.copy(streaming = s.streaming + delta) }
+                val (phrases, reste) = DecoupePhrases.decouper(buffer)
+                buffer = reste
+                phrases.forEach { queue.trySend(it) }
+            }
+
             var answer = ""
             var engine = ""
             var failure: String? = null
@@ -134,7 +221,7 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
                         apiKey = snap.phoneHermesKey,
                         model = "",
                         messages = context,
-                        onDelta = { delta -> _state.update { s -> s.copy(streaming = s.streaming + delta) } },
+                        onDelta = emit,
                     )
                     engine = "Hermes"
                 }.onFailure { failure = it.message }
@@ -142,11 +229,14 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
 
             if (engine.isEmpty() && snap.baseUrl.isNotBlank()) {
                 runCatching {
+                    val modele = snap.phoneModel.ifBlank {
+                        snap.model.ifBlank { "ministral-3:8b" }
+                    }
                     val result = container.ollamaClient.chatStream(
                         baseUrl = snap.baseUrl,
-                        model = snap.model.ifBlank { "ministral-3:8b" },
+                        model = modele,
                         messages = context.map { (role, content) -> OllamaChatMessage(role, content) },
-                        onDelta = { delta -> _state.update { s -> s.copy(streaming = s.streaming + delta) } },
+                        onDelta = emit,
                     )
                     answer = result.fullText
                     engine = "Ollama"
@@ -154,12 +244,18 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
                 }.onFailure { failure = it.message }
             }
 
+            // Reste du texte, sans ponctuation finale.
+            DecoupePhrases.resteFinal(buffer)?.let { queue.trySend(it) }
+            queue.close()
+
             if (answer.isBlank()) {
+                speechJob?.cancel()
                 history.removeAll { it.second == text && it.first == "user" }
                 _state.update {
                     it.copy(
                         thinking = false,
                         streaming = "",
+                        speaking = false,
                         error = failure?.take(180)
                             ?: "Aucun moteur joignable. Renseigne l'URL Hermes ou Ollama dans les réglages.",
                     )
@@ -177,10 +273,13 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
                 )
             }
 
-            if (snap.phoneAutoSpeak) {
-                _state.update { it.copy(speaking = true) }
-                val used = speaker.say(answer, snap.phonePiperUrl, snap.phonePiperVoice)
-                _state.update { it.copy(speaking = false, voice = used) }
+            // Attendre la fin de la lecture avant de rouvrir le micro : sinon la
+            // reconnaissance capte la voix de l'assistant.
+            speechJob?.join()
+
+            if (_state.value.handsFree && snap.phoneAutoSpeak && !_state.value.listening) {
+                delay(350)
+                startListening()
             }
         }
     }
@@ -188,6 +287,7 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
     override fun onCleared() {
         super.onCleared()
         voiceInput.destroy()
+        speaker.stop()
         speaker.shutdown()
     }
 

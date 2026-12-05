@@ -57,6 +57,8 @@ class SettingsRepository(private val context: Context) {
         val PHONE_PIPER_URL = stringPreferencesKey("phone_piper_url")
         val PHONE_PIPER_VOICE = stringPreferencesKey("phone_piper_voice")
         val PHONE_AUTO_SPEAK = booleanPreferencesKey("phone_auto_speak")
+        val PHONE_HANDS_FREE = booleanPreferencesKey("phone_hands_free")
+        val PHONE_MODEL = stringPreferencesKey("phone_model")
     }
 
     val defaults = Defaults()
@@ -94,6 +96,8 @@ class SettingsRepository(private val context: Context) {
         val phonePiperUrl: String = "http://192.168.0.191:8821"
         val phonePiperVoice: String = "fr_FR-siwis-medium"
         val phoneAutoSpeak: Boolean = true
+        val phoneHandsFree: Boolean = true
+        val phoneModel: String = ""
     }
 
     // --- flows ---
@@ -157,6 +161,10 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.data.map { it[Keys.PHONE_PIPER_VOICE] ?: defaults.phonePiperVoice }
     val phoneAutoSpeak: Flow<Boolean> =
         context.dataStore.data.map { it[Keys.PHONE_AUTO_SPEAK] ?: defaults.phoneAutoSpeak }
+    val phoneHandsFree: Flow<Boolean> =
+        context.dataStore.data.map { it[Keys.PHONE_HANDS_FREE] ?: defaults.phoneHandsFree }
+    val phoneModel: Flow<String> =
+        context.dataStore.data.map { it[Keys.PHONE_MODEL] ?: defaults.phoneModel }
     val skippedUpdate: Flow<String> =
         context.dataStore.data.map { it[Keys.SKIPPED_UPDATE].orEmpty() }
     val defaultEphemeralMinutes: Flow<Int> =
@@ -209,8 +217,13 @@ class SettingsRepository(private val context: Context) {
             phonePiperUrl = p[Keys.PHONE_PIPER_URL] ?: defaults.phonePiperUrl,
             phonePiperVoice = p[Keys.PHONE_PIPER_VOICE] ?: defaults.phonePiperVoice,
             phoneAutoSpeak = p[Keys.PHONE_AUTO_SPEAK] ?: defaults.phoneAutoSpeak,
+            phoneHandsFree = p[Keys.PHONE_HANDS_FREE] ?: defaults.phoneHandsFree,
+            phoneModel = p[Keys.PHONE_MODEL] ?: defaults.phoneModel,
         )
     }
+
+    suspend fun setPhoneHandsFree(v: Boolean) = context.dataStore.edit { it[Keys.PHONE_HANDS_FREE] = v }
+    suspend fun setPhoneModel(v: String) = context.dataStore.edit { it[Keys.PHONE_MODEL] = v }
 
     suspend fun setBaseUrl(v: String) = context.dataStore.edit { it[Keys.BASE_URL] = v }
     suspend fun setModel(v: String) = context.dataStore.edit { it[Keys.MODEL] = v }
@@ -390,4 +403,6 @@ data class SettingsSnapshot(
     val phonePiperUrl: String = "",
     val phonePiperVoice: String = "",
     val phoneAutoSpeak: Boolean = true,
+    val phoneHandsFree: Boolean = true,
+    val phoneModel: String = "",
 )

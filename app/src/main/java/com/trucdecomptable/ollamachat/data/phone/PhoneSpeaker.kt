@@ -13,11 +13,11 @@ class PhoneSpeaker(context: Context, cacheDir: File) {
     private val android = AndroidTts(context)
 
     /** Returns the engine actually used: "piper", "android" or "aucun". */
-    suspend fun say(text: String, piperUrl: String, piperVoice: String): String {
+    suspend fun say(text: String, piperUrl: String, piperVoice: String, slot: Int = 0): String {
         val spoken = cleanForSpeech(text)
         if (spoken.isBlank()) return "aucun"
         if (piperUrl.isNotBlank()) {
-            val audio = piper.synthesize(spoken, piperUrl, piperVoice).getOrNull()
+            val audio = piper.synthesize(spoken, piperUrl, piperVoice, slot).getOrNull()
             if (audio != null && piper.play(audio)) return "piper"
         }
         return if (android.speak(spoken)) "android" else "aucun"

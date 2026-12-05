@@ -30,7 +30,7 @@ class PiperTts(private val cacheDir: File) {
 
     private var player: MediaPlayer? = null
 
-    suspend fun synthesize(text: String, baseUrl: String, voice: String): Result<File> =
+    suspend fun synthesize(text: String, baseUrl: String, voice: String, slot: Int = 0): Result<File> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val url = baseUrl.trim().trimEnd('/')
@@ -46,7 +46,7 @@ class PiperTts(private val cacheDir: File) {
                         val detail = resp.body?.string()?.take(200).orEmpty()
                         error("Piper ${resp.code} $detail")
                     }
-                    val out = File(cacheDir, "phone-tts.wav")
+                    val out = File(cacheDir, "phone-tts-$slot.wav")
                     val stream = resp.body?.byteStream() ?: error("Réponse Piper vide")
                     stream.use { input -> out.outputStream().use { input.copyTo(it) } }
                     if (out.length() < 1_000) error("Audio Piper vide")

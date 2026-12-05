@@ -341,5 +341,8 @@
     <string name="settings_phone_piper_url_hint">http://192.168.0.191:8821</string>
     <string name="settings_phone_piper_voice">Piper voice</string>
     <string name="settings_phone_auto_speak">Speak replies out loud</string>
+    <string name="phone_hands_free">Hands-free</string>
+    <string name="phone_model_label">Model</string>
+    <string name="phone_model_empty">No model listed</string>
     <string name="settings_phone_help">Piper gives a natural voice over the network; if the service does not answer, the device voice takes over.</string>
 </resources>

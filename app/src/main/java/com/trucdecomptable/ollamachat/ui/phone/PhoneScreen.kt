@@ -24,13 +24,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headset
+import androidx.compose.material.icons.filled.HeadsetOff
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -78,6 +86,7 @@ fun PhoneScreen(
     val context = LocalContext.current
     val listState = rememberLazyListState()
     var typed by rememberSaveable { mutableStateOf("") }
+    var menuModele by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -165,6 +174,57 @@ fun PhoneScreen(
                         }
                     }
                 }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box {
+                    AssistChip(
+                        onClick = {
+                            vm.refreshModels()
+                            menuModele = true
+                        },
+                        label = {
+                            Text(
+                                text = state.model.ifBlank { stringResource(R.string.phone_model_label) },
+                                maxLines = 1,
+                            )
+                        },
+                        trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
+                    )
+                    DropdownMenu(expanded = menuModele, onDismissRequest = { menuModele = false }) {
+                        if (state.models.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.phone_model_empty)) },
+                                onClick = { menuModele = false },
+                            )
+                        }
+                        state.models.forEach { nom ->
+                            DropdownMenuItem(
+                                text = { Text(nom) },
+                                onClick = {
+                                    vm.setModel(nom)
+                                    menuModele = false
+                                },
+                            )
+                        }
+                    }
+                }
+                FilterChip(
+                    selected = state.handsFree,
+                    onClick = { vm.toggleHandsFree() },
+                    label = { Text(stringResource(R.string.phone_hands_free)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (state.handsFree) Icons.Filled.Headset else Icons.Filled.HeadsetOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                )
             }
 
             StatusLine(state)
