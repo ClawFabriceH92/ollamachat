@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.trucdecomptable.ollamachat.OllamaChatApp
+import com.trucdecomptable.ollamachat.ui.components.AppBottomBar
 import com.trucdecomptable.ollamachat.R
 import com.trucdecomptable.ollamachat.data.db.ConversationSummary
 import java.text.SimpleDateFormat
@@ -65,6 +66,7 @@ import java.util.Locale
 fun ConversationsScreen(
     onOpenConversation: (Long) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenPhone: () -> Unit = {},
     vm: ConversationsViewModel = viewModel(factory = ConversationsViewModel.Factory(app().container)),
 ) {
     val state by vm.uiState.collectAsState()
@@ -88,6 +90,7 @@ fun ConversationsScreen(
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.conversations_new))
             }
         },
+        bottomBar = { AppBottomBar(current = "conversations", onOpenConversations = {}, onOpenPhone = onOpenPhone) },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             OutlinedTextField(

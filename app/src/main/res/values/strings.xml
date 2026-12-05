@@ -318,4 +318,30 @@
     <string name="settings_tool_revoke_all">Tout révoquer</string>
     <string name="settings_tool_loop_max">Étapes maximum par message : %1$d</string>
     <string name="settings_tool_loop_help">Combien d’allers-retours d’outils le modèle peut enchaîner pour une seule question. Plus haut, il va plus loin seul ; chaque étape renvoie tout le contexte au serveur, donc chaque étape coûte du temps.</string>
+
+    <!-- Mode téléphone -->
+    <string name="tab_conversations">Discussions</string>
+    <string name="tab_phone">Téléphone</string>
+    <string name="phone_title">Mode téléphone</string>
+    <string name="phone_hint">Appuie sur le micro et parle. La réponse arrive à l\'écran et en voix.</string>
+    <string name="phone_type_hint">Écrire au lieu de parler</string>
+    <string name="phone_listening">À l\'écoute…</string>
+    <string name="phone_thinking">Réflexion…</string>
+    <string name="phone_thinking_short">Je réfléchis…</string>
+    <string name="phone_speaking">Je parle…</string>
+    <string name="phone_mic">Micro</string>
+    <string name="phone_send">Envoyer</string>
+    <string name="phone_clear">Effacer la conversation</string>
+    <string name="phone_status_voice">Voix : %1$s · moteur : %2$s</string>
+    <string name="phone_status_engine">Moteur : %1$s</string>
+    <string name="settings_section_phone">Mode téléphone (voix)</string>
+    <string name="settings_phone_hermes_url">URL de l\'API Hermes (optionnel)</string>
+    <string name="settings_phone_hermes_url_hint">http://192.168.0.191:8642</string>
+    <string name="settings_phone_hermes_key">Clé de l\'API Hermes</string>
+    <string name="settings_phone_hermes_help">Avec l\'API Hermes, le mode téléphone parle à l\'agent complet (mémoire, outils). Sans elle, il retombe sur le serveur Ollama.</string>
+    <string name="settings_phone_piper_url">URL du service Piper</string>
+    <string name="settings_phone_piper_url_hint">http://192.168.0.191:8821</string>
+    <string name="settings_phone_piper_voice">Voix Piper</string>
+    <string name="settings_phone_auto_speak">Répondre à voix haute</string>
+    <string name="settings_phone_help">Piper donne une voix naturelle sur le réseau ; si le service ne répond pas, la voix Android de l\'appareil prend le relais.</string>
 </resources>

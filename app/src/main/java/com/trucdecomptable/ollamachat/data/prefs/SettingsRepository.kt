@@ -52,6 +52,11 @@ class SettingsRepository(private val context: Context) {
         val TOOL_APPROVAL = booleanPreferencesKey("tool_approval_enabled")
         val TOOL_ALLOWLIST = stringSetPreferencesKey("tool_allowlist")
         val TOOL_LOOP_MAX = intPreferencesKey("tool_loop_max")
+        val PHONE_HERMES_URL = stringPreferencesKey("phone_hermes_url")
+        val PHONE_HERMES_KEY = stringPreferencesKey("phone_hermes_key")
+        val PHONE_PIPER_URL = stringPreferencesKey("phone_piper_url")
+        val PHONE_PIPER_VOICE = stringPreferencesKey("phone_piper_voice")
+        val PHONE_AUTO_SPEAK = booleanPreferencesKey("phone_auto_speak")
     }
 
     val defaults = Defaults()
@@ -84,6 +89,11 @@ class SettingsRepository(private val context: Context) {
         val toolApprovalEnabled: Boolean = true
         val toolAllowlist: Set<String> = emptySet()
         val toolLoopMax: Int = 8
+        val phoneHermesUrl: String = ""
+        val phoneHermesKey: String = ""
+        val phonePiperUrl: String = "http://192.168.0.191:8821"
+        val phonePiperVoice: String = "fr_FR-siwis-medium"
+        val phoneAutoSpeak: Boolean = true
     }
 
     // --- flows ---
@@ -136,6 +146,17 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.data.map { it[Keys.TOOL_LOOP_MAX] ?: defaults.toolLoopMax }
     val turboModel: Flow<String> =
         context.dataStore.data.map { it[Keys.TURBO_MODEL] ?: defaults.turboModel }
+    val phoneHermesUrl: Flow<String> =
+        context.dataStore.data.map { it[Keys.PHONE_HERMES_URL] ?: defaults.phoneHermesUrl }
+    /** Encrypted at rest, like the Brave key. */
+    val phoneHermesKey: Flow<String> =
+        context.dataStore.data.map { SecretVault.decrypt(it[Keys.PHONE_HERMES_KEY].orEmpty()) }
+    val phonePiperUrl: Flow<String> =
+        context.dataStore.data.map { it[Keys.PHONE_PIPER_URL] ?: defaults.phonePiperUrl }
+    val phonePiperVoice: Flow<String> =
+        context.dataStore.data.map { it[Keys.PHONE_PIPER_VOICE] ?: defaults.phonePiperVoice }
+    val phoneAutoSpeak: Flow<Boolean> =
+        context.dataStore.data.map { it[Keys.PHONE_AUTO_SPEAK] ?: defaults.phoneAutoSpeak }
     val skippedUpdate: Flow<String> =
         context.dataStore.data.map { it[Keys.SKIPPED_UPDATE].orEmpty() }
     val defaultEphemeralMinutes: Flow<Int> =
@@ -183,6 +204,11 @@ class SettingsRepository(private val context: Context) {
             toolApprovalEnabled = p[Keys.TOOL_APPROVAL] ?: defaults.toolApprovalEnabled,
             toolAllowlist = p[Keys.TOOL_ALLOWLIST] ?: defaults.toolAllowlist,
             toolLoopMax = p[Keys.TOOL_LOOP_MAX] ?: defaults.toolLoopMax,
+            phoneHermesUrl = p[Keys.PHONE_HERMES_URL] ?: defaults.phoneHermesUrl,
+            phoneHermesKey = SecretVault.decrypt(p[Keys.PHONE_HERMES_KEY].orEmpty()),
+            phonePiperUrl = p[Keys.PHONE_PIPER_URL] ?: defaults.phonePiperUrl,
+            phonePiperVoice = p[Keys.PHONE_PIPER_VOICE] ?: defaults.phonePiperVoice,
+            phoneAutoSpeak = p[Keys.PHONE_AUTO_SPEAK] ?: defaults.phoneAutoSpeak,
         )
     }
 
@@ -225,6 +251,22 @@ class SettingsRepository(private val context: Context) {
     /** The loop budget, clamped so a typo cannot start a runaway agent. */
     suspend fun setToolLoopMax(v: Int) =
         context.dataStore.edit { it[Keys.TOOL_LOOP_MAX] = v.coerceIn(1, 25) }
+
+    // --- phone mode ---
+    suspend fun setPhoneHermesUrl(v: String) =
+        context.dataStore.edit { it[Keys.PHONE_HERMES_URL] = v.trim() }
+
+    suspend fun setPhoneHermesKey(v: String) =
+        context.dataStore.edit { it[Keys.PHONE_HERMES_KEY] = SecretVault.encrypt(v) }
+
+    suspend fun setPhonePiperUrl(v: String) =
+        context.dataStore.edit { it[Keys.PHONE_PIPER_URL] = v.trim() }
+
+    suspend fun setPhonePiperVoice(v: String) =
+        context.dataStore.edit { it[Keys.PHONE_PIPER_VOICE] = v.trim() }
+
+    suspend fun setPhoneAutoSpeak(v: Boolean) =
+        context.dataStore.edit { it[Keys.PHONE_AUTO_SPEAK] = v }
 
     suspend fun allowTool(name: String) = context.dataStore.edit {
         it[Keys.TOOL_ALLOWLIST] = (it[Keys.TOOL_ALLOWLIST] ?: emptySet()) + name
@@ -343,4 +385,9 @@ data class SettingsSnapshot(
     val toolApprovalEnabled: Boolean,
     val toolAllowlist: Set<String>,
     val toolLoopMax: Int,
+    val phoneHermesUrl: String = "",
+    val phoneHermesKey: String = "",
+    val phonePiperUrl: String = "",
+    val phonePiperVoice: String = "",
+    val phoneAutoSpeak: Boolean = true,
 )

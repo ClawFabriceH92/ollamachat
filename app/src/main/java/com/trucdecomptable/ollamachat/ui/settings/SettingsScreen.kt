@@ -92,6 +92,7 @@ fun SettingsScreen(
     var showMcpDialog by remember { mutableStateOf(false) }
     var showModelsDialog by remember { mutableStateOf(false) }
     var showKey by rememberSaveable { mutableStateOf(false) }
+    var showHermesKey by rememberSaveable { mutableStateOf(false) }
     var exportUri by remember { mutableStateOf<Uri?>(null) }
     var importUri by remember { mutableStateOf<Uri?>(null) }
     val context = LocalContext.current
@@ -408,6 +409,58 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 3,
             )
+
+            HorizontalDivider()
+            SectionTitle(stringResource(R.string.settings_section_phone))
+            OutlinedTextField(
+                value = state.phoneHermesUrl,
+                onValueChange = vm::onPhoneHermesUrlChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.settings_phone_hermes_url)) },
+                placeholder = { Text(stringResource(R.string.settings_phone_hermes_url_hint)) },
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = state.phoneHermesKey,
+                onValueChange = vm::onPhoneHermesKeyChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.settings_phone_hermes_key)) },
+                singleLine = true,
+                visualTransformation = if (showHermesKey) VisualTransformation.None
+                else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showHermesKey = !showHermesKey }) {
+                        Icon(
+                            if (showHermesKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = stringResource(
+                                if (showHermesKey) R.string.settings_hide_key else R.string.settings_show_key
+                            ),
+                        )
+                    }
+                },
+            )
+            Hint(stringResource(R.string.settings_phone_hermes_help))
+            OutlinedTextField(
+                value = state.phonePiperUrl,
+                onValueChange = vm::onPhonePiperUrlChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.settings_phone_piper_url)) },
+                placeholder = { Text(stringResource(R.string.settings_phone_piper_url_hint)) },
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = state.phonePiperVoice,
+                onValueChange = vm::onPhonePiperVoiceChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.settings_phone_piper_voice)) },
+                singleLine = true,
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_phone_auto_speak),
+                checked = state.phoneAutoSpeak,
+                onChange = vm::onPhoneAutoSpeakChange,
+            )
+            Hint(stringResource(R.string.settings_phone_help))
 
             HorizontalDivider()
             SectionTitle(stringResource(R.string.settings_section_appearance))

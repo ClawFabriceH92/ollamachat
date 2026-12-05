@@ -316,4 +316,30 @@
     <string name="settings_tool_revoke_all">Revoke all</string>
     <string name="settings_tool_loop_max">Maximum steps per message: %1$d</string>
     <string name="settings_tool_loop_help">How many tool round-trips the model may chain for one question. Higher means it goes further on its own; every step resends the whole context to the server, so every step costs time.</string>
+
+    <!-- Phone mode -->
+    <string name="tab_conversations">Chats</string>
+    <string name="tab_phone">Phone</string>
+    <string name="phone_title">Phone mode</string>
+    <string name="phone_hint">Tap the microphone and speak. The answer shows on screen and is spoken back.</string>
+    <string name="phone_type_hint">Type instead of speaking</string>
+    <string name="phone_listening">Listening…</string>
+    <string name="phone_thinking">Thinking…</string>
+    <string name="phone_thinking_short">Thinking…</string>
+    <string name="phone_speaking">Speaking…</string>
+    <string name="phone_mic">Microphone</string>
+    <string name="phone_send">Send</string>
+    <string name="phone_clear">Clear the conversation</string>
+    <string name="phone_status_voice">Voice: %1$s · engine: %2$s</string>
+    <string name="phone_status_engine">Engine: %1$s</string>
+    <string name="settings_section_phone">Phone mode (voice)</string>
+    <string name="settings_phone_hermes_url">Hermes API URL (optional)</string>
+    <string name="settings_phone_hermes_url_hint">http://192.168.0.191:8642</string>
+    <string name="settings_phone_hermes_key">Hermes API key</string>
+    <string name="settings_phone_hermes_help">With the Hermes API, phone mode talks to the full agent (memory, tools). Without it, it falls back to the Ollama server.</string>
+    <string name="settings_phone_piper_url">Piper service URL</string>
+    <string name="settings_phone_piper_url_hint">http://192.168.0.191:8821</string>
+    <string name="settings_phone_piper_voice">Piper voice</string>
+    <string name="settings_phone_auto_speak">Speak replies out loud</string>
+    <string name="settings_phone_help">Piper gives a natural voice over the network; if the service does not answer, the device voice takes over.</string>
 </resources>

@@ -28,6 +28,7 @@ import com.trucdecomptable.ollamachat.auth.AuthManager
 import com.trucdecomptable.ollamachat.auth.BiometricHelper
 import com.trucdecomptable.ollamachat.ui.chat.ChatScreen
 import com.trucdecomptable.ollamachat.ui.conversations.ConversationsScreen
+import com.trucdecomptable.ollamachat.ui.phone.PhoneScreen
 import com.trucdecomptable.ollamachat.ui.lock.LockScreen
 import com.trucdecomptable.ollamachat.ui.settings.SettingsScreen
 import com.trucdecomptable.ollamachat.ui.theme.OllamaChatTheme
@@ -114,6 +115,18 @@ class MainActivity : FragmentActivity() {
                     composable("conversations") {
                         ConversationsScreen(
                             onOpenConversation = { id -> navController.navigate("chat/$id") },
+                            onOpenSettings = { navController.navigate("settings") },
+                            onOpenPhone = { navController.navigate("phone") },
+                        )
+                    }
+                    composable("phone") {
+                        PhoneScreen(
+                            onOpenConversations = {
+                                navController.navigate("conversations") {
+                                    popUpTo("conversations") { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            },
                             onOpenSettings = { navController.navigate("settings") },
                         )
                     }

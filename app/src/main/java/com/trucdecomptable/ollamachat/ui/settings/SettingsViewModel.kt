@@ -70,6 +70,11 @@ data class SettingsUiState(
     val toolApprovalEnabled: Boolean = true,
     val toolAllowlist: List<String> = emptyList(),
     val toolLoopMax: Int = 8,
+    val phoneHermesUrl: String = "",
+    val phoneHermesKey: String = "",
+    val phonePiperUrl: String = "",
+    val phonePiperVoice: String = "",
+    val phoneAutoSpeak: Boolean = true,
 )
 
 /** Transient (non-persisted) UI state merged into the settings snapshot. */
@@ -137,6 +142,11 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             toolApprovalEnabled = snap.toolApprovalEnabled,
             toolAllowlist = snap.toolAllowlist.sorted(),
             toolLoopMax = snap.toolLoopMax,
+            phoneHermesUrl = snap.phoneHermesUrl,
+            phoneHermesKey = snap.phoneHermesKey,
+            phonePiperUrl = snap.phonePiperUrl,
+            phonePiperVoice = snap.phonePiperVoice,
+            phoneAutoSpeak = snap.phoneAutoSpeak,
             connectivityBusy = tr.connectivityBusy,
             connectivityReport = tr.connectivityReport,
             scannedSubnets = tr.scannedSubnets,
@@ -172,6 +182,13 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun onDynamicColorChange(v: Boolean) = launchSetting { settings.setDynamicColor(v) }
     fun onTurboModelChange(v: String) = launchSetting { settings.setTurboModel(v.trim()) }
     fun onDefaultEphemeralChange(v: Int) = launchSetting { settings.setDefaultEphemeralMinutes(v) }
+
+    // --- phone mode ---
+    fun onPhoneHermesUrlChange(v: String) = launchSetting { settings.setPhoneHermesUrl(v) }
+    fun onPhoneHermesKeyChange(v: String) = launchSetting { settings.setPhoneHermesKey(v) }
+    fun onPhonePiperUrlChange(v: String) = launchSetting { settings.setPhonePiperUrl(v) }
+    fun onPhonePiperVoiceChange(v: String) = launchSetting { settings.setPhonePiperVoice(v) }
+    fun onPhoneAutoSpeakChange(v: Boolean) = launchSetting { settings.setPhoneAutoSpeak(v) }
     fun onFirstLaunchDone() = launchSetting { settings.setFirstLaunchDone(true) }
 
     /**
