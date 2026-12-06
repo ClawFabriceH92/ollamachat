@@ -68,6 +68,7 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
     private val history = mutableListOf<Pair<String, String>>()
     private var turnJob: Job? = null
     private var speechJob: Job? = null
+    private var silenceJob: Job? = null
 
     /** Spoken answers stay short: this is a call, not a report. */
     private val vocalPrompt = (
@@ -120,10 +121,26 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
         _state.update { it.copy(listening = true, partial = "", error = null, speaking = false) }
         voiceInput.start(
             language = "fr-FR",
-            onPartial = { p -> _state.update { it.copy(partial = p) } },
+            onPartial = { p ->
+                _state.update { it.copy(partial = p) }
+                // Filet de silence : Android attend 1 a 2 s apres la derniere
+                // syllabe avant de rendre son resultat final. On prend la main
+                // des 900 ms de silence pour rendre la reponse plus vive.
+                silenceJob?.cancel()
+                silenceJob = viewModelScope.launch {
+                    delay(900)
+                    val dit = _state.value.partial.trim()
+                    if (dit.length >= 3) {
+                        voiceInput.cancel()
+                        _state.update { it.copy(listening = false, partial = "") }
+                        ask(dit)
+                    }
+                }
+            },
             onFinal = { text ->
+                silenceJob?.cancel()
                 _state.update { it.copy(partial = "") }
-                ask(text)
+                if (text.isNotBlank()) ask(text)
             },
             onError = { message ->
                 // Une erreur de reconnaissance ne casse pas la boucle :
@@ -181,7 +198,7 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
             )
         }
         history += "user" to text
-        if (history.size > 24) history.subList(0, history.size - 24).clear()
+        if (history.size > 12) history.subList(0, history.size - 12).clear()
         val context = listOf("system" to vocalPrompt) + history.toList()
 
         turnJob = viewModelScope.launch {
@@ -202,12 +219,23 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
             }
 
             var buffer = ""
+            var segment = ""
+            var premierSegment = false
             val emit: (String) -> Unit = { delta ->
                 buffer += delta
                 _state.update { s -> s.copy(streaming = s.streaming + delta) }
                 val (phrases, reste) = DecoupePhrases.decouper(buffer)
                 buffer = reste
-                phrases.forEach { queue.trySend(it) }
+                for (phrase in phrases) {
+                    segment += phrase + " "
+                    // Premiere phrase seule pour demarrer vite, puis des
+                    // segments plus longs : la voix garde son intonation.
+                    if (!premierSegment || segment.length >= 170) {
+                        queue.trySend(segment.trim())
+                        segment = ""
+                        premierSegment = true
+                    }
+                }
             }
 
             var answer = ""
@@ -245,7 +273,8 @@ class PhoneViewModel(private val container: AppContainer) : ViewModel() {
             }
 
             // Reste du texte, sans ponctuation finale.
-            DecoupePhrases.resteFinal(buffer)?.let { queue.trySend(it) }
+            DecoupePhrases.resteFinal(buffer)?.let { segment += it }
+            if (segment.isNotBlank()) queue.trySend(segment.trim())
             queue.close()
 
             if (answer.isBlank()) {
