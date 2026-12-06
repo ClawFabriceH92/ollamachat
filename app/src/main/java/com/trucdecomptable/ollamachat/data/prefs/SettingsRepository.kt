@@ -94,7 +94,7 @@ class SettingsRepository(private val context: Context) {
         val phoneHermesUrl: String = ""
         val phoneHermesKey: String = ""
         val phonePiperUrl: String = "http://192.168.0.191:8821"
-        val phonePiperVoice: String = "fr_FR-mls-medium"
+        val phonePiperVoice: String = "fr_FR-upmc-medium"
         val phoneAutoSpeak: Boolean = true
         val phoneHandsFree: Boolean = true
         val phoneModel: String = ""

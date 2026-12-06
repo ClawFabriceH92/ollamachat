@@ -30,8 +30,8 @@ android {
         applicationId = "com.trucdecomptable.ollamachat"
         minSdk = 26
         targetSdk = 35
-        versionCode = 31
-        versionName = "1.9.1"
+        versionCode = 32
+        versionName = "1.9.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
