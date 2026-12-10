@@ -195,9 +195,10 @@ jobs:
           # releases API: an asset download carries no per-IP hourly quota,
           # and that quota is what made the check fail behind a shared VPN
           # exit address, where strangers had already spent it.
-          printf '{"version":"%s","notes":"Build automatique — v%s","apk":"%s"}\n' \
+          printf '{"version":"%s","notes":"Build automatique — v%s","apk":"%s","sha256":"%s"}\n' \
             "$VER" "$VER" \
             "https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/app-release.apk" \
+            "$(sha256sum "$APK" | cut -d' ' -f1)" \
             > "$RUNNER_TEMP/version.json"
           for i in 1 2 3 4 5; do
             gh release upload latest "$RUNNER_TEMP/version.json" --clobber && break

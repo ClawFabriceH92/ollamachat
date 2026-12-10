@@ -99,6 +99,12 @@ fun PhoneScreen(
             vm.stopListening()
             return
         }
+        // Speaking is interruptible: the only way out used to be to start
+        // listening, which cut the voice by side effect.
+        if (state.speaking) {
+            vm.stopSpeaking()
+            return
+        }
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         if (granted) vm.startListening() else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)

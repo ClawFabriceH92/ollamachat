@@ -69,4 +69,25 @@ class PinUnlockTest {
         assertEquals(6, settings.lockConfig.first().pinLength)
         assertEquals(1, settings.lockConfig.first().failedAttempts)
     }
+
+    @Test
+    fun `a locked out pad refuses even the right pin and counts nothing`() = runBlocking {
+        val hash = PinUtils.hash("123456")
+        settings.setPinHash(hash, 6)
+        val until = System.currentTimeMillis() + 60_000
+        val lock = LockConfig(
+            enabled = true,
+            pinHash = hash,
+            lockOnBackground = false,
+            pinLength = 6,
+            lockedUntil = until,
+        )
+
+        // Called from anywhere, not only from the composable that draws the pad.
+        assertFalse(PinUnlock.verifyAndRecord(settings, lock, "123456", now = until - 1_000))
+        assertEquals(0, settings.lockConfig.first().failedAttempts)
+
+        // Once the delay is over, the same call works again.
+        assertTrue(PinUnlock.verifyAndRecord(settings, lock, "123456", now = until + 1))
+    }
 }

@@ -63,7 +63,9 @@ class AndroidTts(private val context: Context) {
         }
         val started = tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
         if (started != TextToSpeech.SUCCESS) return false
-        return withTimeoutOrNull(300_000) { done.await() } ?: true
+        // A silent engine is not a spoken answer: the hands-free loop would
+        // reopen the microphone on the strength of it.
+        return withTimeoutOrNull(300_000) { done.await() } ?: false
     }
 
     fun stop() {

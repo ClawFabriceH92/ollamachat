@@ -31,22 +31,33 @@ Client Android pour serveur **Ollama** — conversations locales et chiffrées, 
 
 ## Confidentialité
 
-Tout reste sur l’appareil.
+Aucune donnée n’est envoyée sans action de votre part. Les fonctions web (recherche,
+lecture de page, météo, mise à jour) transmettent la requête aux services cités ci-dessous ;
+tout le reste reste sur l’appareil.
 
 - La **base de données est chiffrée** (SQLCipher) avec une clé aléatoire enveloppée par
   l’Android Keystore. La migration depuis une base en clair vérifie chaque table avant de
-  supprimer l’ancien fichier.
+  supprimer l’ancien fichier. Si SQLCipher ou le Keystore échoue, l’app **refuse d’ouvrir**
+  et le dit à l’écran : elle n’ouvre jamais les conversations en clair.
 - La sauvegarde système et le transfert d’appareil sont désactivés : rien ne part vers le cloud.
-- La clé API Brave est chiffrée par le Keystore et masquée à l’écran.
+- Les clés API (Brave, jeton Hermes) sont chiffrées par le Keystore, masquées à l’écran ;
+  si le Keystore refuse, la clé n’est pas enregistrée et l’app le signale.
 - Le contenu récupéré sur le web est transmis au modèle comme de la donnée, jamais comme
   des instructions.
+- L’APK de mise à jour est vérifié par le SHA-256 publié dans `version.json` avant d’être
+  proposé à l’installateur, et une redirection HTTPS → HTTP est refusée.
 - Un **journal de diagnostic** local (réseau, outils, base) est consultable dans les réglages ;
   il ne contient aucun contenu de conversation et n’est jamais envoyé automatiquement.
 
+Services contactés en cas d’usage des fonctions web : Bing (`bing.com`) ou Brave
+(`api.search.brave.com`), Wikipédia, Open-Meteo, Nominatim/OpenStreetMap, `r.jina.ai`
+(lecteur de secours, jamais pour une URL avec paramètres) et GitHub (vérification des mises à jour).
+
 ### Conversations éphémères
 
-Réglable par conversation depuis le menu du chat. La suppression a lieu **pendant que
-l’application tourne** — au démarrage puis toutes les 30 secondes. C’est une mesure d’hygiène,
+Réglable par conversation depuis le menu du chat. La suppression a lieu **tant que le
+processus est vivant**, y compris quand l’app est en arrière-plan — au démarrage puis toutes
+les 30 secondes. C’est une mesure d’hygiène,
 pas une protection contre quelqu’un qui a le téléphone en main ; c’est écrit tel quel dans
 l’interface.
 

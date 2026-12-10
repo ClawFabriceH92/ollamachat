@@ -318,7 +318,7 @@ fun ChatScreen(
                                 text = { Text(stringResource(R.string.chat_menu_export)) },
                                 onClick = {
                                     showMenu = false
-                                    exportConversation(context, vm.exportMarkdown())
+                                    scope.launch { exportConversation(context, vm.exportMarkdown()) }
                                 },
                                 leadingIcon = { Icon(Icons.Filled.Share, null) },
                             )
@@ -1275,10 +1275,14 @@ private fun MemoryDialog(
 }
 
 /** Shares the conversation as a .md file via the Android share sheet. */
-private fun exportConversation(context: Context, markdown: String) {
+private suspend fun exportConversation(context: Context, markdown: String) {
     try {
-        val file = File(context.cacheDir, "ollamachat-export.md")
-        file.writeText(markdown)
+        // Written off the main thread: a long conversation froze the click for
+        // long enough to notice. FileProvider only exposes cache/export now.
+        val file = withContext(Dispatchers.IO) {
+            val dir = File(context.cacheDir, "export").apply { mkdirs() }
+            File(dir, "ollamachat-export.md").apply { writeText(markdown) }
+        }
         val uri = androidx.core.content.FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",

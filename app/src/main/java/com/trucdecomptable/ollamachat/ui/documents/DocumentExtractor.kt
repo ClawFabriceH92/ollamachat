@@ -21,6 +21,9 @@ object DocumentExtractor {
     /** Guard against a multi-hundred-MB pick eating the heap. */
     private const val MAX_INPUT_BYTES = 32 * 1024 * 1024
 
+    /** Expanded-size ceiling for a ZIP entry (decompression bomb). */
+    private const val MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024
+
     /** Extracted text is capped so one document cannot swallow the whole context. */
     private const val MAX_TEXT_CHARS = 60_000
 
@@ -28,6 +31,12 @@ object DocumentExtractor {
         val text: String? = null,
         val imageBytes: ByteArray? = null,
         val label: String,
+        /**
+         * Set when nothing usable was extracted. The reason used to be
+         * returned as the "text", so a protected PDF was imported as a
+         * document whose content was the error message.
+         */
+        val error: String? = null,
     ) {
         // ByteArray in a data class: identity equality is the sane behaviour here.
         override fun equals(other: Any?): Boolean = this === other
@@ -38,18 +47,29 @@ object DocumentExtractor {
         withContext(Dispatchers.IO) {
             val name = queryName(context, uri) ?: "document"
             when {
-                mime.startsWith("image/") -> Extracted(
-                    // Downscale on import: a 12 Mpx photo is ~5 MB of base64
-                    // for no extra accuracy on any vision model.
-                    imageBytes = ImageStore.downscale(readBytes(context, uri)),
-                    label = name,
-                )
+                mime.startsWith("image/") -> {
+                    val bytes = ImageStore.downscale(readBytes(context, uri))
+                    if (bytes == null) {
+                        Extracted(label = name, error = "image illisible ou vide")
+                    } else {
+                        Extracted(label = name, imageBytes = bytes)
+                    }
+                }
                 mime == "application/pdf" || name.endsWith(".pdf", ignoreCase = true) ->
-                    Extracted(text = truncate(extractPdf(context, uri)), label = name)
+                    extractPdf(context, uri).fold(
+                        onSuccess = { Extracted(text = truncate(it), label = name) },
+                        onFailure = { Extracted(label = name, error = it.message) },
+                    )
                 mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
                     name.endsWith(".docx", ignoreCase = true) ->
-                    Extracted(text = truncate(extractDocx(context, uri)), label = name)
-                else -> Extracted(text = truncate(readText(context, uri)), label = name)
+                    extractDocx(context, uri).fold(
+                        onSuccess = { Extracted(text = truncate(it), label = name) },
+                        onFailure = { Extracted(label = name, error = it.message) },
+                    )
+                else -> runCatching { readText(context, uri) }.fold(
+                    onSuccess = { Extracted(text = truncate(it), label = name) },
+                    onFailure = { Extracted(label = name, error = it.message) },
+                )
             }
         }
 
@@ -57,22 +77,24 @@ object DocumentExtractor {
         if (text.length <= MAX_TEXT_CHARS) text
         else text.take(MAX_TEXT_CHARS) + "\n\n[… document tronqué, trop long pour le contexte]"
 
-    private fun extractPdf(context: Context, uri: Uri): String {
+    private fun extractPdf(context: Context, uri: Uri): Result<String> {
         return try {
             com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(context)
             val bytes = readBytes(context, uri)
             com.tom_roush.pdfbox.pdmodel.PDDocument.load(bytes).use { doc ->
-                com.tom_roush.pdfbox.text.PDFTextStripper().getText(doc)
-                    .ifBlank { "PDF sans texte extractible (document scanné ?)" }
+                Result.success(
+                    com.tom_roush.pdfbox.text.PDFTextStripper().getText(doc)
+                        .ifBlank { "PDF sans texte extractible (document scanné ?)" }
+                )
             }
-        } catch (e: Exception) {
-            "Impossible d'extraire le texte du PDF : ${e.message}"
         } catch (e: OutOfMemoryError) {
-            "PDF trop volumineux pour être lu sur cet appareil."
+            Result.failure(IllegalStateException("PDF trop volumineux pour être lu sur cet appareil.", e))
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("Impossible d'extraire le texte du PDF : ${e.message}", e))
         }
     }
 
-    private fun extractDocx(context: Context, uri: Uri): String {
+    private fun extractDocx(context: Context, uri: Uri): Result<String> {
         return try {
             val bytes = readBytes(context, uri)
             val sb = StringBuilder()
@@ -80,7 +102,10 @@ object DocumentExtractor {
                 var entry = zip.nextEntry
                 while (entry != null) {
                     if (entry.name == "word/document.xml") {
-                        val xml = zip.readBytes().toString(Charsets.UTF_8)
+                        // Bounded read: a .docx is a ZIP, and its compressed
+                        // size says nothing about the expanded XML — a crafted
+                        // file used to be able to exhaust the heap here.
+                        val xml = zip.readCapped(MAX_DECOMPRESSED_BYTES).toString(Charsets.UTF_8)
                         // Paragraphs -> newlines, then strip all tags.
                         sb.append(
                             xml.replace("</w:p>", "\n")
@@ -93,18 +118,28 @@ object DocumentExtractor {
                     entry = zip.nextEntry
                 }
             }
-            sb.toString().ifBlank { "Aucun texte trouvé dans le document." }
+            Result.success(sb.toString().ifBlank { "Aucun texte trouvé dans le document." })
         } catch (e: Exception) {
-            "Impossible de lire le DOCX : ${e.message}"
+            Result.failure(IllegalStateException("Impossible de lire le DOCX : ${e.message}", e))
         }
     }
 
-    private fun readText(context: Context, uri: Uri): String {
-        return try {
-            readBytes(context, uri).toString(Charsets.UTF_8)
-        } catch (e: Exception) {
-            "Erreur de lecture : ${e.message}"
+    private fun ZipInputStream.readCapped(limit: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0
+        while (true) {
+            val n = read(buf)
+            if (n == -1) break
+            total += n
+            if (total > limit) error("entrée décompressée de plus de ${limit / (1024 * 1024)} Mo")
+            out.write(buf, 0, n)
         }
+        return out.toByteArray()
+    }
+
+    private fun readText(context: Context, uri: Uri): String {
+        return readBytes(context, uri).toString(Charsets.UTF_8)
     }
 
     private fun readBytes(context: Context, uri: Uri): ByteArray {

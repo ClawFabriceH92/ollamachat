@@ -31,7 +31,12 @@ object UpdateManager {
 
     sealed interface State {
         data object Idle : State
-        data class Available(val version: String, val notes: String, val apkUrl: String) : State
+        data class Available(
+            val version: String,
+            val notes: String,
+            val apkUrl: String,
+            val sha256: String? = null,
+        ) : State
         data class Downloading(val version: String, val progress: Float) : State
         data class ReadyToInstall(val version: String, val file: File) : State
         data class UpToDate(val version: String) : State
@@ -50,6 +55,14 @@ object UpdateManager {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
+            // OkHttp follows redirects by default, including to http://. A
+            // network interceptor sees every hop of the chain, so a downgrade
+            // is refused instead of silently serving a cleartext APK.
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                if (!request.url.isHttps) error("redirection non HTTPS refusée")
+                chain.proceed(request)
+            }
             .build()
     }
 
@@ -85,7 +98,7 @@ object UpdateManager {
                         State.Idle
                     } else {
                         DiagnosticLog.record("update", "version ${info.version} disponible")
-                        State.Available(info.version, info.notes, info.apkUrl)
+                        State.Available(info.version, info.notes, info.apkUrl, info.sha256)
                     }
                 }
 
@@ -113,8 +126,15 @@ object UpdateManager {
         val available = _state.value as? State.Available ?: return
         if (job?.isActive == true) return
         job = scope.launch {
+            // No hash, no download: an APK the app cannot verify is not an
+            // update, it is a binary from the network.
+            if (available.sha256.isNullOrBlank()) {
+                DiagnosticLog.record("update", "APK ${available.version} sans SHA-256, téléchargement refusé")
+                _state.value = State.Failed("empreinte SHA-256 absente du manifeste")
+                return@launch
+            }
             _state.value = State.Downloading(available.version, 0f)
-            val result = runCatching { fetch(context, available.version, available.apkUrl) }
+            val result = runCatching { fetch(context, available.version, available.apkUrl, available.sha256) }
             _state.value = result.fold(
                 onSuccess = { State.ReadyToInstall(available.version, it) },
                 onFailure = {
@@ -125,7 +145,7 @@ object UpdateManager {
         }
     }
 
-    private suspend fun fetch(context: Context, version: String, url: String): File =
+    private suspend fun fetch(context: Context, version: String, url: String, sha256: String): File =
         withContext(Dispatchers.IO) {
             val dir = File(context.filesDir, DIR).apply { mkdirs() }
             // One update at a time: stale APKs are dead weight.
@@ -158,6 +178,13 @@ object UpdateManager {
                 }
             }
             if (target.length() == 0L) error("Téléchargement vide")
+            // Verified before the file is offered to the installer, and the
+            // file is removed on mismatch: nothing unverified reaches install().
+            val actual = ApkIntegrity.sha256(target)
+            if (!ApkIntegrity.matches(sha256, actual)) {
+                target.delete()
+                error("intégrité de l'APK refusée (SHA-256 ${actual.take(12)}… différent du manifeste)")
+            }
             target
         }
 

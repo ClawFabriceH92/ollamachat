@@ -481,6 +481,18 @@ fun SettingsScreen(
                 checked = state.lockEnabled,
                 onChange = vm::onLockEnabledChange,
             )
+            // Turning the lock on without a code used to be refused silently:
+            // the message was only rendered inside the PIN dialog, which was
+            // closed at that moment.
+            val lockMessage = state.pinMessage
+            if (!state.hasPin && lockMessage != null) {
+                Text(
+                    text = if (lockMessage.args.isEmpty()) stringResource(lockMessage.resId)
+                    else stringResource(lockMessage.resId, *lockMessage.args.toTypedArray()),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             if (state.lockEnabled) {
                 SwitchRow(
                     label = stringResource(R.string.settings_lock_background),

@@ -82,7 +82,9 @@ class UpdateCheckerVersionTest {
  */
 class UpdateCheckerOutcomeTest {
 
-    private val manifest = """{"version":"1.6.0","notes":"des notes","apk":"https://x/new.apk"}"""
+    private val digest = "a".repeat(64)
+    private val manifest =
+        """{"version":"1.6.0","notes":"des notes","apk":"https://x/new.apk","sha256":"$digest"}"""
 
     @Test
     fun `a newer manifest is an available update`() {
@@ -92,6 +94,25 @@ class UpdateCheckerOutcomeTest {
         assertEquals("1.6.0", info.version)
         assertEquals("https://x/new.apk", info.apkUrl)
         assertEquals("des notes", info.notes)
+        assertEquals(digest, info.sha256)
+    }
+
+    @Test
+    fun `a manifest without a sha256 is not offered`() {
+        // Nothing would verify the APK afterwards: the manifest is not
+        // trusted, and the API fallback has no digest either.
+        assertNull(
+            UpdateChecker.parseManifest(
+                """{"version":"1.6.0","apk":"https://x/new.apk"}""",
+                installed = "1.5.2",
+            )
+        )
+        assertNull(
+            UpdateChecker.parseManifest(
+                """{"version":"1.6.0","sha256":"pas-un-hash"}""",
+                installed = "1.5.2",
+            )
+        )
     }
 
     @Test
@@ -108,7 +129,10 @@ class UpdateCheckerOutcomeTest {
 
     @Test
     fun `a manifest without an apk url falls back to the canonical asset`() {
-        val result = UpdateChecker.parseManifest("""{"version":"1.6.0"}""", installed = "1.5.2")
+        val result = UpdateChecker.parseManifest(
+            """{"version":"1.6.0","sha256":"$digest"}""",
+            installed = "1.5.2",
+        )
         assertEquals(
             UpdateChecker.APK_URL,
             (result as UpdateChecker.CheckResult.Available).info.apkUrl,

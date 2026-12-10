@@ -24,7 +24,7 @@ object DatabaseKey {
         val stored = prefs.getString(ENTRY, null)
 
         if (stored != null) {
-            val plain = SecretVault.decrypt(stored)
+            val plain = SecretVault.decrypt(stored).getOrNull().orEmpty()
             if (plain.isNotEmpty()) return plain.toByteArray(Charsets.UTF_8)
             // The Keystore entry is gone (factory reset, restored device…).
             // Regenerating is the only way forward, but the old file is kept
@@ -37,7 +37,12 @@ object DatabaseKey {
             ByteArray(32).also { SecureRandom().nextBytes(it) },
             Base64.NO_WRAP,
         )
-        prefs.edit().putString(ENTRY, SecretVault.encrypt(fresh)).commit()
+        // Wrapped or nothing: storing this passphrase in clear would leave the
+        // whole database one file read away from being opened.
+        val wrapped = SecretVault.encrypt(fresh).getOrThrow()
+        if (!prefs.edit().putString(ENTRY, wrapped).commit()) {
+            error("passphrase de la base non enregistrée")
+        }
         return fresh.toByteArray(Charsets.UTF_8)
     }
 

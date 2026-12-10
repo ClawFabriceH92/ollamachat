@@ -194,51 +194,52 @@ object Markdown {
             }
         }
 
+        // Every scan works on absolute indices. `input.substring(i)` was an
+        // allocation of the whole remaining string at each character, so a long
+        // answer cost O(n²) — the main reason streaming stuttered.
         while (i < input.length) {
-            val rest = input.substring(i)
-
             // Inline code wins over every other marker.
-            if (rest.startsWith("`")) {
-                val end = rest.indexOf('`', startIndex = 1)
-                if (end > 0) {
+            if (input.startsWith("`", i)) {
+                val end = input.indexOf('`', i + 1)
+                if (end > i) {
                     flush()
-                    spans.add(MdSpan(rest.substring(1, end), code = true))
-                    i += end + 1
+                    spans.add(MdSpan(input.substring(i + 1, end), code = true))
+                    i = end + 1
                     continue
                 }
             }
 
-            if (rest.startsWith("![")) {
+            if (input.startsWith("![", i)) {
                 // Images render as their alt text; the bytes are not fetched.
-                val close = rest.indexOf(']')
-                val open = if (close > 0) rest.indexOf('(', close) else -1
-                val paren = if (open == close + 1) rest.indexOf(')', open) else -1
+                val close = input.indexOf(']', i + 2)
+                val open = if (close > 0) input.indexOf('(', close) else -1
+                val paren = if (open == close + 1) input.indexOf(')', open) else -1
                 if (paren > 0) {
                     flush()
-                    spans.add(MdSpan(rest.substring(2, close), italic = true))
-                    i += paren + 1
+                    spans.add(MdSpan(input.substring(i + 2, close), italic = true))
+                    i = paren + 1
                     continue
                 }
             }
 
-            if (rest.startsWith("[")) {
-                val close = rest.indexOf(']')
-                val open = if (close > 0) rest.indexOf('(', close) else -1
-                val paren = if (open == close + 1) rest.indexOf(')', open) else -1
+            if (input.startsWith("[", i)) {
+                val close = input.indexOf(']', i + 1)
+                val open = if (close > 0) input.indexOf('(', close) else -1
+                val paren = if (open == close + 1) input.indexOf(')', open) else -1
                 if (paren > 0) {
                     flush()
                     spans.add(
                         MdSpan(
-                            text = rest.substring(1, close),
-                            link = rest.substring(open + 1, paren).trim(),
+                            text = input.substring(i + 1, close),
+                            link = input.substring(open + 1, paren).trim(),
                         )
                     )
-                    i += paren + 1
+                    i = paren + 1
                     continue
                 }
             }
 
-            val emphasis = matchDelimited(rest, "**") ?: matchDelimited(rest, "__")
+            val emphasis = matchDelimited(input, i, "**") ?: matchDelimited(input, i, "__")
             if (emphasis != null) {
                 flush()
                 spans.addAll(parseInline(emphasis.first).map { it.copy(bold = true) })
@@ -246,7 +247,7 @@ object Markdown {
                 continue
             }
 
-            val strike = matchDelimited(rest, "~~")
+            val strike = matchDelimited(input, i, "~~")
             if (strike != null) {
                 flush()
                 spans.addAll(parseInline(strike.first).map { it.copy(strike = true) })
@@ -254,7 +255,7 @@ object Markdown {
                 continue
             }
 
-            val italic = matchDelimited(rest, "*") ?: matchDelimited(rest, "_")
+            val italic = matchDelimited(input, i, "*") ?: matchDelimited(input, i, "_")
             if (italic != null) {
                 flush()
                 spans.addAll(parseInline(italic.first).map { it.copy(italic = true) })
@@ -262,9 +263,9 @@ object Markdown {
                 continue
             }
 
-            if (rest.startsWith("http://") || rest.startsWith("https://")) {
-                val end = rest.indexOfFirst { it.isWhitespace() }.let { if (it < 0) rest.length else it }
-                val url = rest.substring(0, end).trimEnd('.', ',', ')', ';', ':')
+            if (input.startsWith("http://", i) || input.startsWith("https://", i)) {
+                val end = input.indexOfFirstFrom(i) { it.isWhitespace() }.let { if (it < 0) input.length else it }
+                val url = input.substring(i, end).trimEnd('.', ',', ')', ';', ':')
                 if (url.length > 8) {
                     flush()
                     spans.add(MdSpan(url, link = url))
@@ -280,19 +281,25 @@ object Markdown {
         return spans.ifEmpty { listOf(MdSpan("")) }
     }
 
+    /** indexOfFirst on the tail, without copying the tail. */
+    private inline fun String.indexOfFirstFrom(start: Int, predicate: (Char) -> Boolean): Int {
+        for (index in start until length) if (predicate(this[index])) return index
+        return -1
+    }
+
     /**
-     * Matches `<delim>content<delim>` at the start of [text].
-     * Returns the content and how many characters were consumed.
+     * Matches `<delim>content<delim>` at [start]. Returns the content and how
+     * many characters were consumed.
      */
-    private fun matchDelimited(text: String, delim: String): Pair<String, Int>? {
-        if (!text.startsWith(delim)) return null
+    private fun matchDelimited(text: String, start: Int, delim: String): Pair<String, Int>? {
+        if (!text.startsWith(delim, start)) return null
         // "** bold" is not emphasis; markdown needs a non-space after the opener.
-        val contentStart = delim.length
+        val contentStart = start + delim.length
         if (contentStart >= text.length || text[contentStart].isWhitespace()) return null
         val end = text.indexOf(delim, startIndex = contentStart)
         if (end <= contentStart) return null
         val content = text.substring(contentStart, end)
         if (content.isBlank()) return null
-        return content to (end + delim.length)
+        return content to (end + delim.length - start)
     }
 }

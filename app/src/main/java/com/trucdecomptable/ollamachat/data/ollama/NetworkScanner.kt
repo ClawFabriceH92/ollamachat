@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -66,14 +68,20 @@ object NetworkScanner {
             val subnetSummary = networks.map { "${networkOf(it.ip, it.prefixLength)}/${it.prefixLength}" }.distinct()
             if (candidates.isEmpty()) return@withContext ScanOutcome(emptyList(), subnetSummary)
             val results = coroutineScope {
+                // The cap was declared and never used: 640 coroutines and as
+                // many sockets in flight, which is how a mobile radio turns a
+                // scan into a cascade of timeouts.
+                val permits = Semaphore(CONCURRENCY)
                 candidates.map { ip ->
                     async {
-                        ports.forEach { port ->
-                            val baseUrl = "http://$ip:$port"
-                            val version = probe(baseUrl) ?: return@async null
-                            return@async ScanResult(baseUrl, version)
+                        permits.withPermit {
+                            ports.forEach { port ->
+                                val baseUrl = "http://$ip:$port"
+                                val version = probe(baseUrl) ?: return@withPermit null
+                                return@withPermit ScanResult(baseUrl, version)
+                            }
+                            null
                         }
-                        null
                     }
                 }.awaitAll().filterNotNull()
             }
@@ -198,12 +206,22 @@ object NetworkScanner {
             val own24 = parts[0] * 16777216 + parts[1] * 65536 + parts[2] * 256
             val prefix = net.prefixLength.coerceIn(8, 32)
 
-            // Full subnet when it fits in a /24 (or narrower).
+            // Full subnet when it fits in a /24 (or narrower). A /31 or /32
+            // tunnel has no host range of its own — `1 until 1` is empty, so a
+            // WireGuard interface configured that way was never scanned at
+            // all, whatever the comment above claimed.
             if (prefix >= 24) {
                 val hosts = 1 shl (32 - prefix)
-                for (i in 1 until hosts) {
-                    if (result.size >= MAX_ADDRESSES) return result.toList()
-                    result.add(intToIp(own24 + i))
+                if (hosts <= 2) {
+                    for (i in 1..254) {
+                        if (result.size >= MAX_ADDRESSES) return result.toList()
+                        result.add(intToIp(own24 + i))
+                    }
+                } else {
+                    for (i in 1 until hosts) {
+                        if (result.size >= MAX_ADDRESSES) return result.toList()
+                        result.add(intToIp(own24 + i))
+                    }
                 }
             } else {
                 // Wide network: scan the interface's own /24.

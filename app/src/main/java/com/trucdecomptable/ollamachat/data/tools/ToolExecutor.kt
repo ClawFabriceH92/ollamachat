@@ -64,19 +64,26 @@ object ToolExecutor {
     suspend fun webSearch(query: String, braveApiKey: String): SearchOutcome =
         withContext(Dispatchers.IO) {
             try {
-                val items = com.trucdecomptable.ollamachat.data.web.WebSearchClient.search(query, braveApiKey)
+                val found = com.trucdecomptable.ollamachat.data.web.WebSearchClient
+                    .searchWithSource(query, braveApiKey)
                     .getOrElse { return@withContext SearchOutcome("Erreur de recherche : ${it.message}") }
-                if (items.isEmpty()) {
-                    val source = if (braveApiKey.isNotBlank()) "Brave" else "Wikipédia"
+                if (found.items.isEmpty()) {
+                    // The engine that actually answered, not the one the
+                    // presence of a key suggested.
                     SearchOutcome(
-                        "Aucun résultat pertinent pour « $query » ($source). " +
+                        "Aucun résultat pertinent pour « $query » (${found.source}). " +
                             "Dis clairement que tu ne trouves pas d'information et " +
                             "n'invente aucun résultat.",
                     )
                 } else {
-                    val shown = items.take(5)
+                    val shown = found.items.take(5)
                     SearchOutcome(
-                        text = shown.joinToString("\n") { "${it.title} — ${it.url}\n${it.snippet}" },
+                        // One formatter for every producer: ToolPolicy's URL
+                        // trust rule only reads indexed lines, and this one
+                        // used to write them without the index.
+                        text = shown.mapIndexed { index, item ->
+                            ToolPolicy.searchResultLine(index + 1, item.title, item.url, item.snippet)
+                        }.joinToString("\n"),
                         urls = shown.map { it.url.trim() },
                     )
                 }

@@ -32,7 +32,9 @@ class DatabaseEncryptionTest {
     private lateinit var context: Context
     private val plainName = "test-plain.db"
     private val encryptedName = "test-enc.db"
-    private val passphrase = "phrase-de-test-très-longue".toByteArray()
+    // Charset accepted by DatabaseEncryption (ASCII, no quotes). The production
+    // key is Base64; an accented passphrase is refused rather than escaped.
+    private val passphrase = "phrase-de-test-tres-longue".toByteArray()
     private val marker = "rendez-vous chez le notaire jeudi"
 
     @Before

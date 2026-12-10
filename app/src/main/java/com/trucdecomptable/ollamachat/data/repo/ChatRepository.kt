@@ -237,7 +237,16 @@ class ChatRepository(
         onResult: (finalText: String?, statsLine: String?, error: ChatError?, cancelled: Boolean) -> Unit,
     ) = launchTurn(conversationId, onResult) {
         val original = db.messageDao().getById(messageId)
+        // Image files outlive their rows: the rows about to be deleted are the
+        // last reference to them, so they are read first. The original's own
+        // files survive — they are re-attached to the rewritten message.
+        val keptImages = original?.images.orEmpty().toSet()
+        val orphaned = db.messageDao().listForConversation(conversationId)
+            .filter { it.id >= messageId }
+            .flatMap { it.images }
+            .filterNot { it in keptImages }
         db.messageDao().deleteFromKeepingSummaries(conversationId, messageId)
+        orphaned.forEach { ImageStore.delete(it) }
         db.messageDao().insert(
             Message(
                 conversationId = conversationId,
@@ -769,7 +778,10 @@ class ChatRepository(
     }
 
     private suspend fun capabilities(baseUrl: String, model: String): ModelCapabilities {
-        val key = "$baseUrl|$model"
+        // Normalised before the key: "192.168.0.180:11434" and
+        // "http://192.168.0.180:11434" used to produce two cache entries and
+        // two /api/show calls for the same server.
+        val key = "${OllamaClient.normalizeBaseUrl(baseUrl)}|$model"
         val now = System.currentTimeMillis()
         capabilityCache[key]?.let { (caps, at) -> if (now - at < CAPABILITY_TTL_MS) return caps }
         capabilityFailures[key]?.let { at -> if (now - at < CAPABILITY_RETRY_MS) return UNKNOWN_CAPABILITIES }
@@ -1077,8 +1089,13 @@ class ChatRepository(
 
         private val THINK_BLOCK = Regex("(?s)<think>.*?(</think>|$)")
 
-        /** Assumed when /api/show cannot answer: tools on, as configured; vision unknown. */
-        private val UNKNOWN_CAPABILITIES = ModelCapabilities(tools = true, known = false)
+        /**
+         * Assumed when /api/show cannot answer: no tools. A model that does
+         * not declare support rejects a `tools` array outright, so guessing
+         * "yes" turned a transient /api/show failure into a 400 on every
+         * message; guessing "no" only loses tool use for one turn.
+         */
+        private val UNKNOWN_CAPABILITIES = ModelCapabilities(tools = false, known = false)
 
         private const val CAPABILITY_TTL_MS = 30 * 60_000L
         private const val CAPABILITY_RETRY_MS = 60_000L

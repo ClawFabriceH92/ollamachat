@@ -35,8 +35,11 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Room schemas are exported so migrations can be tested against the
-        // real historical schema instead of being trusted by inspection.
+        // Room schemas are exported so migrations have a schema file per
+        // version, but only v4 was ever committed: the v1 and v2 DDL in
+        // MigrationTest is spelled out by hand (`app/schemas/` starts at 4),
+        // so the v1→v2 migration is not tested against the real historical
+        // schema.
         ksp { arg("room.schemaLocation", "$projectDir/schemas") }
     }
 

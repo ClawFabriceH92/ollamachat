@@ -59,7 +59,10 @@ class PiperTts(private val cacheDir: File) {
     suspend fun play(file: File): Boolean {
         val done = CompletableDeferred<Boolean>()
         main.post {
-            stop()
+            // Called directly, not through stop(): that posts another runnable
+            // behind this one, which then stops and releases the player
+            // created below — every utterance was cut at its first frame.
+            stopOnMain()
             val mp = MediaPlayer()
             player = mp
             runCatching {
@@ -70,23 +73,45 @@ class PiperTts(private val cacheDir: File) {
                         .build()
                 )
                 mp.setDataSource(file.absolutePath)
-                mp.setOnCompletionListener { done.complete(true) }
+                mp.setOnCompletionListener {
+                    done.complete(true)
+                    releaseOnMain(mp)
+                }
                 mp.setOnErrorListener { _, _, _ ->
                     done.complete(false)
+                    releaseOnMain(mp)
                     true
                 }
                 mp.prepare()
                 mp.start()
-            }.onFailure { done.complete(false) }
+            }.onFailure {
+                done.complete(false)
+                releaseOnMain(mp)
+            }
         }
-        return withTimeoutOrNull(300_000) { done.await() } ?: false
+        return withTimeoutOrNull(300_000) { done.await() } ?: run {
+            // A silent engine must not leave a player running: release it, and
+            // report the failure so the caller can fall back to Android TTS.
+            stop()
+            false
+        }
     }
 
     fun stop() {
-        main.post {
-            runCatching { player?.stop() }
-            runCatching { player?.release() }
-            player = null
-        }
+        main.post { stopOnMain() }
+    }
+
+    /** Must run on the main thread. */
+    private fun stopOnMain() {
+        val mp = player
+        player = null
+        runCatching { mp?.stop() }
+        runCatching { mp?.release() }
+    }
+
+    /** Releases [mp] only if it is still the current player. */
+    private fun releaseOnMain(mp: MediaPlayer) {
+        if (player === mp) player = null
+        runCatching { mp.release() }
     }
 }

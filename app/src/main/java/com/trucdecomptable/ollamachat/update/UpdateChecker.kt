@@ -33,6 +33,8 @@ object UpdateChecker {
         val version: String,
         val apkUrl: String,
         val notes: String = "",
+        /** SHA-256 of the APK, published in version.json. */
+        val sha256: String? = null,
     )
 
     /**
@@ -145,13 +147,22 @@ object UpdateChecker {
         else -> "${e.javaClass.simpleName}: ${e.message.orEmpty()}"
     }
 
-    /** Reads the release manifest. Null when the body is not one. */
+    /**
+     * Reads the release manifest. Null when the body is not one, or when it
+     * carries no usable SHA-256: an update the app cannot verify is not
+     * offered at all, since only the PackageManager signature check stands
+     * behind it otherwise (and that does not stop a downgrade or a corrupted
+     * file signed with the same key).
+     */
     internal fun parseManifest(body: String, installed: String): CheckResult? {
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
         val version = extractVersion(json.optString("version", "")) ?: return null
         val apkUrl = json.optString("apk", "").ifBlank { APK_URL }
+        val sha256 = normalizeSha256(json.optString("sha256", "")) ?: return null
         return if (compareVersions(version, installed) > 0) {
-            CheckResult.Available(UpdateInfo(version, apkUrl, json.optString("notes", "")))
+            CheckResult.Available(
+                UpdateInfo(version, apkUrl, json.optString("notes", ""), sha256)
+            )
         } else {
             CheckResult.UpToDate
         }
@@ -171,9 +182,18 @@ object UpdateChecker {
                 ?: continue
             val assets = release.optJSONArray("assets") ?: JSONArray()
             val apkUrl = pickApk(assets, version) ?: continue
+            // GitHub publishes a digest for uploaded assets; without one the
+            // API path cannot be verified, and the download will refuse.
+            val digest = assets.let { list ->
+                (0 until list.length())
+                    .map { list.getJSONObject(it) }
+                    .firstOrNull { it.optString("browser_download_url") == apkUrl }
+                    ?.optString("digest")
+                    .orEmpty()
+            }
             if (compareVersions(version, installed) > 0) {
                 return CheckResult.Available(
-                    UpdateInfo(version, apkUrl, release.optString("body", ""))
+                    UpdateInfo(version, apkUrl, release.optString("body", ""), normalizeSha256(digest))
                 )
             }
         }
@@ -183,6 +203,21 @@ object UpdateChecker {
     /** First dotted number in [text] ("OllamaChat v1.3.0" -> "1.3.0"), or null. */
     fun extractVersion(text: String): String? =
         Regex("""\d+(?:\.\d+)+""").find(text)?.value
+
+    /**
+     * Accepts `abc…`, `sha256:abc…` or `SHA256=abc…` and returns the 64
+     * lowercase hex characters, or null when nothing usable is there.
+     */
+    fun normalizeSha256(raw: String): String? {
+        val hex = raw.trim()
+            .removePrefix("sha256:")
+            .removePrefix("SHA256:")
+            .removePrefix("sha256=")
+            .removePrefix("SHA256=")
+            .trim()
+        return hex.takeIf { it.length == 64 && it.all { c -> c in "0123456789abcdefABCDEF" } }
+            ?.lowercase()
+    }
 
     /**
      * Picks the APK to install. A rolling release can still carry assets from

@@ -76,28 +76,53 @@ abstract class AppDatabase : RoomDatabase() {
             }
 
         /**
+         * Thrown when the encrypted database cannot be opened. The app shows it
+         * instead of opening a plaintext file behind the user's back.
+         */
+        class UnavailableException(message: String, cause: Throwable? = null) :
+            IllegalStateException(message, cause)
+
+        /**
          * The database is encrypted at rest: a PIN that only guards the screen
          * leaves every conversation readable to anything that can reach app
          * storage.
+         *
+         * There used to be a plaintext fallback here — "the app still has to
+         * open" — which turned a missing SQLCipher library or a broken Keystore
+         * into every conversation sitting in clear, with only a line in a log
+         * the user had to go looking for. It is now a refusal: an app that
+         * cannot keep its promise must say so, not quietly break it.
          */
         private fun build(context: Context): AppDatabase {
-            val encrypted = runCatching {
+            try {
                 System.loadLibrary("sqlcipher")
                 val passphrase = DatabaseKey.get(context)
                 DatabaseEncryption.ensureEncrypted(context, passphrase)
-                Room.databaseBuilder(context, AppDatabase::class.java, DatabaseEncryption.ENCRYPTED_NAME)
+
+                // ensureEncrypted deletes the plaintext file only after the
+                // encrypted copy was verified. Both files present means the
+                // conversion failed: opening the encrypted name would create an
+                // empty database and make the conversations look lost.
+                val encryptedFile = context.getDatabasePath(DatabaseEncryption.ENCRYPTED_NAME)
+                val plainFile = context.getDatabasePath(DatabaseEncryption.PLAIN_NAME)
+                if (!encryptedFile.exists() && plainFile.exists()) {
+                    throw UnavailableException(
+                        "conversion de la base en clair vers SQLCipher impossible; " +
+                            "la base existante est conservée"
+                    )
+                }
+
+                return Room.databaseBuilder(context, AppDatabase::class.java, DatabaseEncryption.ENCRYPTED_NAME)
                     .openHelperFactory(SupportOpenHelperFactory(passphrase))
                     .addMigrations(*MIGRATIONS)
                     .build()
+            } catch (e: UnavailableException) {
+                DiagnosticLog.record("db/open", e)
+                throw e
+            } catch (e: Throwable) {
+                DiagnosticLog.record("db/open", e)
+                throw UnavailableException("base chiffrée inaccessible : ${e.message}", e)
             }
-            encrypted.getOrNull()?.let { return it }
-
-            // No SQLCipher for this ABI, or the Keystore refused: the app still
-            // has to open, so fall back to the plaintext file it used before.
-            encrypted.exceptionOrNull()?.let { DiagnosticLog.record("db/open", it) }
-            return Room.databaseBuilder(context, AppDatabase::class.java, DatabaseEncryption.PLAIN_NAME)
-                .addMigrations(*MIGRATIONS)
-                .build()
         }
     }
 }

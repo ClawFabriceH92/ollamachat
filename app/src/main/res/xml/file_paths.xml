@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only the three folders the app actually shares: attached images, the
+  downloaded update and the markdown export. Exposing files/ or cache/ as a
+  whole handed any granted URI every future file written there.
+-->
 <paths>
-    <external-path name="external" path="." />
-    <external-files-path name="external_files" path="." />
-    <cache-path name="cache" path="." />
-    <files-path name="files" path="." />
+    <files-path name="images" path="images/" />
+    <files-path name="updates" path="updates/" />
+    <cache-path name="export" path="export/" />
 </paths>

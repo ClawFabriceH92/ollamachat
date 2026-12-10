@@ -155,7 +155,10 @@ object McpClient {
             put(
                 "clientInfo", JSONObject().apply {
                     put("name", "OllamaChat")
-                    put("version", "1.4.0")
+                    // The release version, not a number frozen five releases
+                    // ago: servers that log or rate-limit by client version
+                    // were seeing "1.4.0".
+                    put("version", com.trucdecomptable.ollamachat.BuildConfig.VERSION_NAME)
                 }
             )
         }
