@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.trucdecomptable.ollamachat.security.SecretVault
+import com.trucdecomptable.ollamachat.util.DiagnosticLog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -131,7 +132,7 @@ class SettingsRepository(private val context: Context) {
     val lockOnBackground: Flow<Boolean> =
         context.dataStore.data.map { it[Keys.LOCK_ON_BACKGROUND] ?: defaults.lockOnBackground }
     val braveApiKey: Flow<String> =
-        context.dataStore.data.map { SecretVault.decrypt(it[Keys.BRAVE_API_KEY].orEmpty()) }
+        context.dataStore.data.map { secret(it[Keys.BRAVE_API_KEY]) }
     val contextCompactEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[Keys.CONTEXT_COMPACT_ENABLED] ?: defaults.contextCompactEnabled }
     val thinkEnabled: Flow<Boolean> =
@@ -154,7 +155,7 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.data.map { it[Keys.PHONE_HERMES_URL] ?: defaults.phoneHermesUrl }
     /** Encrypted at rest, like the Brave key. */
     val phoneHermesKey: Flow<String> =
-        context.dataStore.data.map { SecretVault.decrypt(it[Keys.PHONE_HERMES_KEY].orEmpty()) }
+        context.dataStore.data.map { secret(it[Keys.PHONE_HERMES_KEY]) }
     val phonePiperUrl: Flow<String> =
         context.dataStore.data.map { it[Keys.PHONE_PIPER_URL] ?: defaults.phonePiperUrl }
     val phonePiperVoice: Flow<String> =
@@ -200,7 +201,7 @@ class SettingsRepository(private val context: Context) {
             lockEnabled = p[Keys.LOCK_ENABLED] ?: defaults.lockEnabled,
             lockOnBackground = p[Keys.LOCK_ON_BACKGROUND] ?: defaults.lockOnBackground,
             hasPin = !p[Keys.PIN_HASH].isNullOrBlank(),
-            braveApiKey = SecretVault.decrypt(p[Keys.BRAVE_API_KEY].orEmpty()),
+            braveApiKey = secret(p[Keys.BRAVE_API_KEY]),
             contextCompactEnabled = p[Keys.CONTEXT_COMPACT_ENABLED] ?: defaults.contextCompactEnabled,
             mcpServers = parseMcpServers(p[Keys.MCP_SERVERS]),
             thinkEnabled = p[Keys.THINK_ENABLED] ?: defaults.thinkEnabled,
@@ -213,7 +214,7 @@ class SettingsRepository(private val context: Context) {
             toolAllowlist = p[Keys.TOOL_ALLOWLIST] ?: defaults.toolAllowlist,
             toolLoopMax = p[Keys.TOOL_LOOP_MAX] ?: defaults.toolLoopMax,
             phoneHermesUrl = p[Keys.PHONE_HERMES_URL] ?: defaults.phoneHermesUrl,
-            phoneHermesKey = SecretVault.decrypt(p[Keys.PHONE_HERMES_KEY].orEmpty()),
+            phoneHermesKey = secret(p[Keys.PHONE_HERMES_KEY]),
             phonePiperUrl = p[Keys.PHONE_PIPER_URL] ?: defaults.phonePiperUrl,
             phonePiperVoice = p[Keys.PHONE_PIPER_VOICE] ?: defaults.phonePiperVoice,
             phoneAutoSpeak = p[Keys.PHONE_AUTO_SPEAK] ?: defaults.phoneAutoSpeak,
@@ -269,8 +270,30 @@ class SettingsRepository(private val context: Context) {
     suspend fun setPhoneHermesUrl(v: String) =
         context.dataStore.edit { it[Keys.PHONE_HERMES_URL] = v.trim() }
 
-    suspend fun setPhoneHermesKey(v: String) =
-        context.dataStore.edit { it[Keys.PHONE_HERMES_KEY] = SecretVault.encrypt(v) }
+    /**
+     * Writes a secret, or refuses. There used to be a plaintext fallback when
+     * the Keystore failed; a key written in clear is a promise broken in the
+     * one place nobody looks. The caller shows the failure.
+     */
+    private suspend fun writeSecret(key: androidx.datastore.preferences.core.Preferences.Key<String>, v: String): Result<Unit> {
+        val wrapped = SecretVault.encrypt(v)
+        if (wrapped.isFailure) return Result.failure(wrapped.exceptionOrNull()!!)
+        context.dataStore.edit { it[key] = wrapped.getOrThrow() }
+        return Result.success(Unit)
+    }
+
+    /**
+     * A secret that cannot be decrypted reads as empty — but the failure is
+     * logged rather than silently wiping the field the user should retype.
+     */
+    private fun secret(stored: String?): String =
+        SecretVault.decrypt(stored.orEmpty()).getOrElse {
+            DiagnosticLog.record("vault/read", it)
+            ""
+        }
+
+    suspend fun setPhoneHermesKey(v: String): Result<Unit> =
+        writeSecret(Keys.PHONE_HERMES_KEY, v)
 
     suspend fun setPhonePiperUrl(v: String) =
         context.dataStore.edit { it[Keys.PHONE_PIPER_URL] = v.trim() }
@@ -294,9 +317,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setSkippedUpdate(v: String) = context.dataStore.edit { it[Keys.SKIPPED_UPDATE] = v }
     suspend fun setDefaultEphemeralMinutes(v: Int) = context.dataStore.edit { it[Keys.DEFAULT_EPHEMERAL] = v }
 
-    /** Encrypted at rest with an Android Keystore key. */
-    suspend fun setBraveApiKey(v: String) =
-        context.dataStore.edit { it[Keys.BRAVE_API_KEY] = SecretVault.encrypt(v) }
+    /** Encrypted at rest with an Android Keystore key; refuses to write in clear. */
+    suspend fun setBraveApiKey(v: String): Result<Unit> = writeSecret(Keys.BRAVE_API_KEY, v)
 
     suspend fun setMcpServers(servers: List<McpServer>) =
         context.dataStore.edit { it[Keys.MCP_SERVERS] = serializeMcpServers(servers) }

@@ -95,6 +95,9 @@
     <string name="toast_image_added">Image ajoutée — envoie ta question</string>
     <string name="toast_image_failed">Impossible d’enregistrer l’image</string>
     <string name="toast_document_imported">Document importé — pose ta question dessus</string>
+    <string name="toast_import_failed">Import impossible : %1$s</string>
+    <string name="toast_import_partial">%1$d élément(s) importé(s), %2$d illisible(s)</string>
+    <string name="settings_secret_failed">Clé non enregistrée : le Keystore a refusé le chiffrement (%1$s). Réessaie après avoir déverrouillé l’appareil.</string>
     <string name="toast_copied">Copié</string>
     <string name="toast_export_failed">Aucune application pour partager le fichier</string>
 
@@ -347,4 +350,9 @@
     <string name="phone_model_label">Modèle</string>
     <string name="phone_model_empty">Aucun modèle listé</string>
     <string name="settings_phone_help">Piper donne une voix naturelle sur le réseau ; si le service ne répond pas, la voix Android de l\'appareil prend le relais.</string>
+
+    <!-- Démarrage -->
+    <string name="startup_opening">Ouverture de la base chiffrée…</string>
+    <string name="startup_db_failed_title">Base chiffrée indisponible</string>
+    <string name="startup_db_failed_body">L’app refuse d’ouvrir une base en clair : vos conversations resteraient lisibles par toute personne ayant accès au stockage.\n\n%1$s</string>
 </resources>

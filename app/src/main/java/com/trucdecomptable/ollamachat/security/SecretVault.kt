@@ -3,6 +3,7 @@ package com.trucdecomptable.ollamachat.security
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.trucdecomptable.ollamachat.util.DiagnosticLog
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -10,13 +11,19 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Encrypts small secrets (API keys) with an AES key held in the Android
- * Keystore, so they are never written to disk in clear — DataStore files are
- * readable on a rooted device and by anything that can reach app storage.
+ * Encrypts small secrets (API keys, PIN hash, database passphrase) with an AES
+ * key held in the Android Keystore, so they are never written to disk in clear
+ * — DataStore files are readable on a rooted device and by anything that can
+ * reach app storage.
  *
  * Stored form: `v1:<base64 iv>:<base64 ciphertext>`. Values that do not carry
- * that prefix are returned as-is, so keys saved by an older version keep
- * working until the user next edits them.
+ * that prefix are returned as-is by [decrypt], so keys saved by an older
+ * version keep working until the user next edits them.
+ *
+ * Both directions return a [Result]: an unavailable Keystore used to make
+ * [encrypt] return the plaintext (the exact failure that writes the secret in
+ * clear) and [decrypt] return an empty string (the key vanished without a
+ * word). Callers now have to decide, and a failed write must write nothing.
  */
 object SecretVault {
 
@@ -26,31 +33,43 @@ object SecretVault {
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val TAG_BITS = 128
 
-    fun encrypt(plain: String): String {
-        if (plain.isEmpty()) return ""
+    /** The Keystore refused, or the ciphertext is unreadable. */
+    class VaultException(message: String, cause: Throwable? = null) :
+        IllegalStateException(message, cause)
+
+    /** Empty input stays empty: there is no secret to protect. */
+    fun encrypt(plain: String): Result<String> {
+        if (plain.isEmpty()) return Result.success("")
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
             val bytes = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-            listOf(PREFIX, cipher.iv.b64(), bytes.b64()).joinToString(SEP)
-        } catch (_: Exception) {
-            // Keystore unavailable (rare OEM failures): storing in clear is
-            // still better than losing the user's key.
-            plain
+            Result.success(listOf(PREFIX, cipher.iv.b64(), bytes.b64()).joinToString(SEP))
+        } catch (e: Exception) {
+            // Never fall back to plaintext: the caller reports the failure
+            // instead of silently downgrading the promise on the settings screen.
+            DiagnosticLog.record("vault/encrypt", e)
+            Result.failure(VaultException("Keystore indisponible : ${e.message}", e))
         }
     }
 
-    fun decrypt(stored: String): String {
-        if (stored.isEmpty()) return ""
+    /**
+     * Returns a failure only for a value this vault wrote. A legacy value
+     * without the `v1:` prefix is plaintext by construction and is returned
+     * as-is so an upgrade does not lose it.
+     */
+    fun decrypt(stored: String): Result<String> {
+        if (stored.isEmpty()) return Result.success("")
         val parts = stored.split(SEP)
-        if (parts.size != 3 || parts[0] != PREFIX) return stored
+        if (parts.size != 3 || parts[0] != PREFIX) return Result.success(stored)
         return try {
             val iv = parts[1].unb64()
             val cipher = Cipher.getInstance(TRANSFORMATION).apply {
                 init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, iv))
             }
-            String(cipher.doFinal(parts[2].unb64()), Charsets.UTF_8)
-        } catch (_: Exception) {
-            ""
+            Result.success(String(cipher.doFinal(parts[2].unb64()), Charsets.UTF_8))
+        } catch (e: Exception) {
+            DiagnosticLog.record("vault/decrypt", e)
+            Result.failure(VaultException("secret illisible : ${e.message}", e))
         }
     }
 

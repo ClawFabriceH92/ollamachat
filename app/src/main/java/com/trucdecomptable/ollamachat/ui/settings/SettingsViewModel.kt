@@ -27,7 +27,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class SettingsUiState(
     val baseUrl: String = "",
@@ -175,7 +177,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun onSystemPromptChange(v: String) = launchSetting { settings.setDefaultSystemPrompt(v) }
     fun onThemeChange(v: String) = launchSetting { settings.setTheme(v) }
     fun onLockOnBackgroundChange(v: Boolean) = launchSetting { settings.setLockOnBackground(v) }
-    fun onBraveApiKeyChange(v: String) = launchSetting { settings.setBraveApiKey(v) }
+    fun onBraveApiKeyChange(v: String) = saveSecret { settings.setBraveApiKey(v) }
     fun onContextCompactEnabledChange(v: Boolean) = launchSetting { settings.setContextCompactEnabled(v) }
     fun onThinkEnabledChange(v: Boolean) = launchSetting { settings.setThinkEnabled(v) }
     fun onToolsEnabledChange(v: Boolean) = launchSetting { settings.setToolsEnabled(v) }
@@ -185,7 +187,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     // --- phone mode ---
     fun onPhoneHermesUrlChange(v: String) = launchSetting { settings.setPhoneHermesUrl(v) }
-    fun onPhoneHermesKeyChange(v: String) = launchSetting { settings.setPhoneHermesKey(v) }
+    fun onPhoneHermesKeyChange(v: String) = saveSecret { settings.setPhoneHermesKey(v) }
     fun onPhonePiperUrlChange(v: String) = launchSetting { settings.setPhonePiperUrl(v) }
     fun onPhonePiperVoiceChange(v: String) = launchSetting { settings.setPhonePiperVoice(v) }
     fun onPhoneAutoSpeakChange(v: Boolean) = launchSetting { settings.setPhoneAutoSpeak(v) }
@@ -365,11 +367,18 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         }
         viewModelScope.launch {
             val currentHash = settings.pinHash.first()
-            if (currentHash.isNotBlank() && !PinUtils.verify(oldPin, currentHash)) {
+            // 100 000 PBKDF2 iterations twice on the main thread froze the
+            // settings screen for hundreds of milliseconds (seconds on a slow
+            // device); PinUnlock already does the same work on Default.
+            val hash = withContext(Dispatchers.Default) {
+                if (currentHash.isNotBlank() && !PinUtils.verify(oldPin, currentHash)) null
+                else PinUtils.hash(newPin)
+            }
+            if (hash == null) {
                 pinMessage(R.string.pin_error_wrong_old)
                 return@launch
             }
-            settings.setPinHash(PinUtils.hash(newPin), newPin.length)
+            settings.setPinHash(hash, newPin.length)
             settings.clearFailedUnlocks()
             pinMessage(R.string.pin_changed)
         }
@@ -453,8 +462,12 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                 )
             }
             if (result.isSuccess) {
-                // A deleted model must not stay selected.
+                // A deleted model must not stay selected — the default alone
+                // was reset, so every conversation still pointing at it failed
+                // with a 404 on its next message, without saying why.
                 if (settings.model.first() == name) settings.setModel("")
+                if (settings.turboModel.first() == name) settings.setTurboModel("")
+                container.database.conversationDao().clearModel(name)
                 refreshModels()
             }
         }
@@ -465,6 +478,17 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     private fun launchSetting(block: suspend () -> Unit) {
         viewModelScope.launch { block() }
+    }
+
+    /** A secret that could not be encrypted is not stored; say so. */
+    private fun saveSecret(block: suspend () -> Result<Unit>) {
+        viewModelScope.launch {
+            block().onFailure { e ->
+                transient.update { state ->
+                    state.copy(backupMessage = uiMessage(R.string.settings_secret_failed, e.message))
+                }
+            }
+        }
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

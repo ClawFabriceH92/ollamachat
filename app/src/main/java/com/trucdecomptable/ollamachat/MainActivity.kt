@@ -9,11 +9,27 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -50,6 +66,7 @@ class MainActivity : FragmentActivity() {
 
 
         setContent {
+            val dbState by container.dbState.collectAsState()
             val themePref by settings.theme.collectAsState(initial = "system")
             val firstLaunchDone by settings.firstLaunchDone.collectAsState(initial = false)
             val lockConfig by settings.lockConfig.collectAsState(initial = null)
@@ -94,6 +111,16 @@ class MainActivity : FragmentActivity() {
             }
 
             OllamaChatTheme(darkTheme = darkTheme, dynamicColor = dynamicColor) {
+                // Nothing that touches the database may compose before it is
+                // open: the screens build their repositories on creation.
+                if (dbState !is AppContainer.DbState.Ready) {
+                    StartupGate(
+                        state = dbState,
+                        onRetry = { container.retryDatabaseOpen() },
+                    )
+                    return@OllamaChatTheme
+                }
+
                 val navController = rememberNavController()
                 val biometricAvailable = remember {
                     mutableStateOf(BiometricHelper.isAvailable(this@MainActivity))
@@ -169,13 +196,17 @@ class MainActivity : FragmentActivity() {
                             ok
                         },
                         onBiometric = {
-                            BiometricHelper.authenticate(
-                                activity = this@MainActivity,
-                                onSuccess = {
-                                    lifecycleScope.launch { settings.clearFailedUnlocks() }
-                                    AuthManager.unlock()
-                                },
-                            )
+                            // The delay applies to the biometric path too: it
+                            // cleared the failure counter without looking.
+                            if (System.currentTimeMillis() >= lock.lockedUntil) {
+                                BiometricHelper.authenticate(
+                                    activity = this@MainActivity,
+                                    onSuccess = {
+                                        lifecycleScope.launch { settings.clearFailedUnlocks() }
+                                        AuthManager.unlock()
+                                    },
+                                )
+                            }
                         },
                     )
                 }
@@ -201,5 +232,51 @@ class MainActivity : FragmentActivity() {
                 }
             }
         })
+    }
+}
+
+/**
+ * Shown while the encrypted database opens, and when it refuses to. The gate
+ * exists so the conversation list never composes against a database that is
+ * not there yet — and so a refused open is a visible fact, not a plaintext
+ * fallback nobody notices.
+ */
+@Composable
+private fun StartupGate(state: AppContainer.DbState, onRetry: () -> Unit) {
+    Surface(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(32.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            when (state) {
+                is AppContainer.DbState.Failed -> {
+                    Text(
+                        text = stringResource(R.string.startup_db_failed_title),
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = stringResource(R.string.startup_db_failed_body, state.detail),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Button(onClick = onRetry) {
+                        Text(stringResource(R.string.action_retry))
+                    }
+                }
+
+                else -> {
+                    CircularProgressIndicator()
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = stringResource(R.string.startup_opening),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
     }
 }
