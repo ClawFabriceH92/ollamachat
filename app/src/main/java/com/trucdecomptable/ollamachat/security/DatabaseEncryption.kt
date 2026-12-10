@@ -20,6 +20,14 @@ object DatabaseEncryption {
     /** Counts used to prove the copy is faithful before anything is removed. */
     private val CHECKED_TABLES = listOf("conversations", "messages", "memories")
 
+    /**
+     * The passphrase is interpolated into an `ATTACH … KEY '…'` statement, so
+     * its charset is enforced rather than trusted. Today's key is Base64 (32
+     * random bytes); a future caller passing an arbitrary passphrase gets an
+     * error instead of a chance to reach the SQL.
+     */
+    private val KEY_PATTERN = Regex("""[A-Za-z0-9+/=_-]{16,}""")
+
     fun encryptedPath(context: Context): File = context.getDatabasePath(ENCRYPTED_NAME)
 
     /**
@@ -58,19 +66,18 @@ object DatabaseEncryption {
 
     /** Copies the plaintext database into [target] under [passphrase]. */
     private fun exportToEncrypted(plain: File, target: File, passphrase: String): Map<String, Int> {
+        require(KEY_PATTERN.matches(passphrase)) { "phrase de passe de base invalide" }
         val source = SQLiteDatabase.openOrCreateDatabase(plain.absolutePath, "", null, null)
         try {
             val counts = CHECKED_TABLES.associateWith { table -> countRows(source, table) }
             val version = source.version
             val escapedPath = target.absolutePath.replace("'", "''")
-            // The key goes in as a hex blob rather than a quoted string: the
-            // old interpolation was safe only as long as every caller passed
-            // the Base64 passphrase the production code generates. Hex has no
-            // quote to escape, so an arbitrary passphrase cannot reach the SQL.
-            val hexKey = passphrase.toByteArray(Charsets.UTF_8).joinToString("") {
-                "%02x".format(it.toInt() and 0xFF)
-            }
-            source.rawExecSQL("ATTACH DATABASE '$escapedPath' AS encrypted KEY \"x'$hexKey'\"")
+            // The key stays a quoted passphrase: verify() reopens the copy with
+            // openOrCreateDatabase(passphrase), which derives a key from text.
+            // Writing it as a raw hex blob here would produce a file that same
+            // call could no longer open — a migration that always fails.
+            val escapedKey = passphrase.replace("'", "''")
+            source.rawExecSQL("ATTACH DATABASE '$escapedPath' AS encrypted KEY '$escapedKey'")
             source.rawExecSQL("SELECT sqlcipher_export('encrypted')")
             // sqlcipher_export copies schema and rows, not the user version.
             source.rawExecSQL("PRAGMA encrypted.user_version = $version")
