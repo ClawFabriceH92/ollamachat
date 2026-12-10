@@ -13,11 +13,15 @@ import java.util.concurrent.TimeUnit
  *
  * Two backends:
  *  - Brave Search API when a (free) API key is configured — real web search.
- *  - Wikipedia API otherwise — reliable, no key, but encyclopedic only.
+ *  - Bing otherwise (the only engine that lets its results be read without a
+ *    key), with the Wikipedia API as a last resort for encyclopedic subjects.
  */
 object WebSearchClient {
 
     data class SearchItem(val title: String, val url: String, val snippet: String)
+
+    /** Where a search actually landed, and what it returned. */
+    data class Search(val source: String, val items: List<SearchItem>)
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -28,20 +32,29 @@ object WebSearchClient {
     }
 
     suspend fun search(query: String, braveApiKey: String): Result<List<SearchItem>> =
+        searchWithSource(query, braveApiKey).map { it.items }
+
+    /**
+     * Same search, with the engine that actually answered. The caller used to
+     * guess it from the presence of a Brave key and announced "Wikipédia"
+     * while the request had gone to Bing.
+     */
+    suspend fun searchWithSource(query: String, braveApiKey: String): Result<Search> =
         withContext(Dispatchers.IO) {
             try {
                 // Ordre : Brave si une clé est configurée, sinon BING (seul moteur
                 // qui laisse lire ses résultats sans clé), et Wikipédia en dernier
                 // recours pour les sujets encyclopédiques.
-                val results = when {
-                    braveApiKey.isNotBlank() -> searchBrave(query, braveApiKey)
+                val found = when {
+                    braveApiKey.isNotBlank() ->
+                        Search("Brave", searchBrave(query, braveApiKey))
                     else -> {
                         val bing = runCatching { BingSearch.rechercher(query) }.getOrElse { emptyList() }
-                        if (bing.isNotEmpty()) PertinenceWiki.pertinents(bing, query)
-                        else PertinenceWiki.pertinents(searchWikipedia(query), query)
+                        if (bing.isNotEmpty()) Search("Bing", PertinenceWiki.pertinents(bing, query))
+                        else Search("Wikipédia", PertinenceWiki.pertinents(searchWikipedia(query), query))
                     }
                 }
-                Result.success(results)
+                Result.success(found)
             } catch (e: Exception) {
                 Result.failure(e)
             }

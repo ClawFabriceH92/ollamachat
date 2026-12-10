@@ -63,6 +63,10 @@ interface ConversationDao {
     @Query("UPDATE conversations SET title = :title WHERE id = :id")
     suspend fun rename(id: Long, title: String)
 
+    /** Clears a per-conversation model override after that model is deleted. */
+    @Query("UPDATE conversations SET model = NULL WHERE model = :model")
+    suspend fun clearModel(model: String)
+
     /** Restarts the ephemeral countdown; called whenever the user acts. */
     @Query("UPDATE conversations SET updatedAt = :ts WHERE id = :id")
     suspend fun touch(id: Long, ts: Long = System.currentTimeMillis())
