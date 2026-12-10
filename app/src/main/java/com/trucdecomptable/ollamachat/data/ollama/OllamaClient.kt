@@ -304,6 +304,11 @@ open class OllamaClient(
      *
      * On [cancelActiveStream] the result carries `cancelled = true` together
      * with everything generated so far.
+     *
+     * Contract, deliberately different from [chatOnce]: a `done_reason` of
+     * `"length"` is a **success** carrying `truncated = true` — the answer the
+     * user watched arrive is kept, with a note. [chatOnce] treats the same
+     * condition as a failure, because a truncated summary is not a summary.
      */
     open suspend fun chatStream(
         baseUrl: String,
