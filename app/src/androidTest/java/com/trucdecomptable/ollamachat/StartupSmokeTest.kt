@@ -23,9 +23,10 @@ import org.junit.runner.RunWith
 class StartupSmokeTest {
 
     @Test
-    fun theApplicationBuildsItsContainer() {
+    fun theApplicationBuildsItsContainer() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<OllamaChatApp>()
-        assertNotNull(app.container.database)
+        // The database opens on an IO dispatcher now; the UI gates on it.
+        assertNotNull(app.container.awaitDatabase())
         assertNotNull(app.container.settings)
         assertNotNull(app.container.ollamaClient)
         assertNotNull(app.container.chatRepository)
