@@ -53,6 +53,25 @@ object BackupArchive {
     private const val PAYLOAD_ENTRY = "payload.json"
     private const val IMAGE_PREFIX = "images/"
 
+    /** Decompression bomb ceilings: 32 MB per entry, 256 MB in total. */
+    private const val MAX_ENTRY_BYTES = 32 * 1024 * 1024
+    private const val MAX_EXPANDED_BYTES = 256L * 1024 * 1024
+
+    /** Reads one ZIP entry without ever trusting its declared size. */
+    private fun readCapped(zip: ZipInputStream, limit: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        var total = 0
+        while (true) {
+            val read = zip.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > limit) error("entrée décompressée de plus de ${limit / (1024 * 1024)} Mo")
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
     class UnsupportedVersionException(val found: Int) :
         Exception("Sauvegarde en version $found, non prise en charge")
 
@@ -76,18 +95,25 @@ object BackupArchive {
     fun read(archive: ByteArray): Pair<BackupPayload, Map<String, ByteArray>> {
         var payload: BackupPayload? = null
         val images = mutableMapOf<String, ByteArray>()
+        var expanded = 0L
         try {
             ZipInputStream(archive.inputStream()).use { zip ->
                 var entry = zip.nextEntry
                 while (entry != null) {
                     val name = entry.name
                     when {
-                        name == PAYLOAD_ENTRY -> payload = decode(zip.readBytes().toString(Charsets.UTF_8))
+                        name == PAYLOAD_ENTRY ->
+                            payload = decode(readCapped(zip, MAX_ENTRY_BYTES).toString(Charsets.UTF_8))
                         name.startsWith(IMAGE_PREFIX) && !entry.isDirectory ->
                             // Ignore any path component: a crafted archive must
                             // not be able to write outside the image folder.
-                            images[name.removePrefix(IMAGE_PREFIX).substringAfterLast('/')] = zip.readBytes()
+                            images[name.removePrefix(IMAGE_PREFIX).substringAfterLast('/')] =
+                                readCapped(zip, MAX_ENTRY_BYTES)
                     }
+                    expanded += entry.size.coerceAtLeast(0L)
+                    // A backup is a ZIP: its compressed size says nothing about
+                    // the expanded one, and every entry used to be read whole.
+                    if (expanded > MAX_EXPANDED_BYTES) error("archive décompressée trop volumineuse")
                     zip.closeEntry()
                     entry = zip.nextEntry
                 }

@@ -63,8 +63,14 @@ object DatabaseEncryption {
             val counts = CHECKED_TABLES.associateWith { table -> countRows(source, table) }
             val version = source.version
             val escapedPath = target.absolutePath.replace("'", "''")
-            val escapedKey = passphrase.replace("'", "''")
-            source.rawExecSQL("ATTACH DATABASE '$escapedPath' AS encrypted KEY '$escapedKey'")
+            // The key goes in as a hex blob rather than a quoted string: the
+            // old interpolation was safe only as long as every caller passed
+            // the Base64 passphrase the production code generates. Hex has no
+            // quote to escape, so an arbitrary passphrase cannot reach the SQL.
+            val hexKey = passphrase.toByteArray(Charsets.UTF_8).joinToString("") {
+                "%02x".format(it.toInt() and 0xFF)
+            }
+            source.rawExecSQL("ATTACH DATABASE '$escapedPath' AS encrypted KEY \"x'$hexKey'\"")
             source.rawExecSQL("SELECT sqlcipher_export('encrypted')")
             // sqlcipher_export copies schema and rows, not the user version.
             source.rawExecSQL("PRAGMA encrypted.user_version = $version")

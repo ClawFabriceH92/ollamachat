@@ -308,6 +308,10 @@ object UrlFetcher {
     }
 
     private fun tryReader(url: String): String? {
+        // The fallback is automatic, so an address carrying a token, a
+        // signature or a session id would hand it to a third party nobody
+        // asked for. Plain addresses only.
+        if (url.contains('?')) return null
         return try {
             val req = Request.Builder()
                 .url("https://r.jina.ai/$url")
