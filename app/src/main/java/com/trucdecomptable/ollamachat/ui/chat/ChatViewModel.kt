@@ -27,6 +27,8 @@ import com.trucdecomptable.ollamachat.data.web.WebSearchClient
 import com.trucdecomptable.ollamachat.ui.documents.DocumentExtractor
 import com.trucdecomptable.ollamachat.util.DiagnosticLog
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -465,61 +467,80 @@ class ChatViewModel(
                 throw e
             } catch (e: Exception) {
                 DiagnosticLog.record("import", e)
-                null
+                toast(R.string.toast_import_failed, e.message)
+                return@launch
             }
-            when (imported) {
-                Imported.IMAGES -> toast(R.string.toast_image_added)
-                Imported.DOCUMENTS -> toast(R.string.toast_document_imported)
+            val added = imported.images + imported.documents
+            when {
+                // Each failure is a file the user picked and did not get.
+                imported.failures.isNotEmpty() && added == 0 ->
+                    toast(R.string.toast_import_failed, imported.failures.first())
+                imported.failures.isNotEmpty() ->
+                    toast(R.string.toast_import_partial, added, imported.failures.size)
+                imported.images > 0 -> toast(R.string.toast_image_added)
+                imported.documents > 0 -> toast(R.string.toast_document_imported)
                 else -> toast(R.string.toast_image_failed)
             }
         }
     }
 
-    private enum class Imported { IMAGES, DOCUMENTS, NOTHING }
+    private data class ImportOutcome(
+        val images: Int = 0,
+        val documents: Int = 0,
+        val failures: List<String> = emptyList(),
+    )
 
-    private suspend fun importInto(uris: List<Uri>, context: Context): Imported {
-        val imagePaths = mutableListOf<String>()
-        val labels = mutableListOf<String>()
-        var documents = 0
+    private suspend fun importInto(uris: List<Uri>, context: Context): ImportOutcome =
+        // Decoding, downscaling and compressing a photo is seconds of CPU on
+        // a 12 Mpx image: this used to run on the main thread and froze the UI.
+        withContext(Dispatchers.IO) {
+            val imagePaths = mutableListOf<String>()
+            val labels = mutableListOf<String>()
+            val failures = mutableListOf<String>()
+            var documents = 0
 
-        uris.forEach { uri ->
-            val mime = context.contentResolver.getType(uri) ?: "*/*"
-            val extracted = DocumentExtractor.extract(context, uri, mime)
-            if (extracted.imageBytes != null) {
-                ImageStore.save(context, extracted.imageBytes)?.let { path ->
-                    imagePaths.add(path)
-                    labels.add(extracted.label)
+            uris.forEach { uri ->
+                val mime = context.contentResolver.getType(uri) ?: "*/*"
+                val extracted = DocumentExtractor.extract(context, uri, mime)
+                if (extracted.error != null) {
+                    failures.add("${extracted.label} : ${extracted.error}")
+                    return@forEach
                 }
-            } else {
+                if (extracted.imageBytes != null) {
+                    ImageStore.save(context, extracted.imageBytes)?.let { path ->
+                        imagePaths.add(path)
+                        labels.add(extracted.label)
+                    } ?: failures.add("${extracted.label} : image non enregistrée")
+                } else {
+                    db.messageDao().insert(
+                        Message(
+                            conversationId = conversationId,
+                            role = "system",
+                            content = "Document « ${extracted.label} » :\n${extracted.text.orEmpty()}",
+                        )
+                    )
+                    documents++
+                }
+            }
+
+            if (imagePaths.isNotEmpty()) {
                 db.messageDao().insert(
                     Message(
                         conversationId = conversationId,
-                        role = "system",
-                        content = "Document « ${extracted.label} » :\n${extracted.text.orEmpty()}",
+                        role = "user",
+                        content = labels.joinToString(", "),
+                        contentType = "image",
+                        imagePaths = imagePathsOf(imagePaths),
                     )
                 )
-                documents++
             }
-        }
 
-        if (imagePaths.isNotEmpty()) {
-            db.messageDao().insert(
-                Message(
-                    conversationId = conversationId,
-                    role = "user",
-                    content = labels.joinToString(", "),
-                    contentType = "image",
-                    imagePaths = imagePathsOf(imagePaths),
-                )
+            ImportOutcome(
+                images = if (imagePaths.isNotEmpty()) imagePaths.size else 0,
+                documents = documents,
+                failures = failures,
             )
         }
-
-        return when {
-            imagePaths.isNotEmpty() -> Imported.IMAGES
-            documents > 0 -> Imported.DOCUMENTS
-            else -> Imported.NOTHING
-        }
-    }
 
     private var lastTypingTouch = 0L
 
@@ -608,12 +629,19 @@ class ChatViewModel(
         viewModelScope.launch { db.memoryDao().delete(memory) }
     }
 
-    /** Builds a markdown export of the conversation. */
-    fun exportMarkdown(): String {
-        val state = uiState.value
-        return buildString {
-            append("# ").append(state.conversationTitle.ifBlank { "Conversation" }).append("\n\n")
-            state.messages.forEach { m ->
+    /**
+     * Builds a markdown export of the whole conversation, read from the
+     * database. It used to walk `uiState.messages`, which is the 200-message
+     * window the screen loads: everything older disappeared from the export
+     * without a word.
+     */
+    suspend fun exportMarkdown(): String = withContext(Dispatchers.IO) {
+        val title = runCatching { db.conversationDao().getById(conversationId)?.title }
+            .getOrNull().orEmpty()
+        val messages = db.messageDao().listForConversation(conversationId)
+        buildString {
+            append("# ").append(title.ifBlank { "Conversation" }).append("\n\n")
+            messages.forEach { m ->
                 val role = when (m.role) {
                     "user" -> "**Vous**"
                     "assistant" -> "**Assistant**"
