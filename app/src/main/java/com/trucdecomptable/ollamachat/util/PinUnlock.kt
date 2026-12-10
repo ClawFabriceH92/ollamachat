@@ -18,8 +18,18 @@ object PinUnlock {
      * Checks [pin] against [lock]. A match upgrades an old hash, learns the
      * length of a PIN set before lengths were recorded, and clears the
      * failures; a mismatch counts one more.
+     *
+     * The lockout is enforced here, not only in the composable: MainActivity
+     * calls this directly, so a pad that forgot to check `lockedUntil` (or a
+     * future entry surface) would have bypassed the delay entirely.
      */
-    suspend fun verifyAndRecord(settings: SettingsRepository, lock: LockConfig, pin: String): Boolean {
+    suspend fun verifyAndRecord(
+        settings: SettingsRepository,
+        lock: LockConfig,
+        pin: String,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (now < lock.lockedUntil) return false
         // PBKDF2 is intentionally slow: never on the main thread.
         val ok = withContext(Dispatchers.Default) { PinUtils.verify(pin, lock.pinHash) }
         if (!ok) {
